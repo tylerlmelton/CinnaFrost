@@ -19,7 +19,7 @@ const GLib     = imports.gi.GLib;
 const EffectBaseModule = importLocal("effect_base");
 const EffectBase = EffectBaseModule.EffectBase;
 
-const UUID = "BlurCinnamon@klangman";
+const UUID = "CinnaFrost@tylerlmelton";
 
 const SHADER_CACHE = {};
 
@@ -104,7 +104,7 @@ function drainPools() {
 // first pass of every pyramid, which is the effect the rest of the extension creates and checks for.
 function makeEffectClass(kind, shader_file) {
     return new GObject.registerClass({
-        GTypeName: `DualFilteringBlurEffect${kind}_${Math.floor(Math.random() * 100000) + 1}`,
+        GTypeName: `CinnaFrostDualFilteringBlurEffect${kind}_${Math.floor(Math.random() * 100000) + 1}`,
         Properties: {
             'radius': GObject.ParamSpec.double(
                 `radius`,
@@ -195,7 +195,9 @@ function makeEffectClass(kind, shader_file) {
             return SHADER_CACHE[shader_filename];
           }
 
-          let file_name = GLib.get_user_data_dir() + '/cinnamon/extensions/' + UUID + "/6.0/" + shader_filename;
+          let file_name = (Me && Me.dir)
+            ? Me.dir.get_child(shader_filename).get_path()
+            : GLib.get_user_data_dir() + '/cinnamon/extensions/' + UUID + "/6.0/" + shader_filename;
           try {
             let [ok, content] = GLib.file_get_contents(file_name);
             if (ok) {
@@ -204,7 +206,7 @@ function makeEffectClass(kind, shader_file) {
               return decoded_shader;
             }
           } catch (e) {
-            global.logError(`BlurCinnamon: Error loading shader ${shader_filename}: ${e.message}`);
+            global.logError(`CinnaFrost: Error loading shader ${shader_filename}: ${e.message}`);
           }
           return null;
         }

@@ -1,7 +1,9 @@
 const GLib = imports.gi.GLib;
 const Cogl = imports.gi.Cogl;
 
-const UUID = "BlurCinnamon@klangman";
+const UUID = "CinnaFrost@tylerlmelton";
+const Me = (typeof global !== 'undefined' && imports.ui.extension.getCurrentExtension) ?
+              imports.ui.extension.getCurrentExtension() : null;
 
 // In use for the effects, to prevent boilerplate code
 function setup_params(outer_this, params) {
@@ -15,7 +17,9 @@ function setup_params(outer_this, params) {
 }
 
 function get_shader_source(shader_filename) {
-    let file_name = GLib.get_user_data_dir() + '/cinnamon/extensions/' + UUID + "/6.0/" + shader_filename;
+    let file_name = (Me && Me.dir)
+        ? Me.dir.get_child(shader_filename).get_path()
+        : GLib.get_user_data_dir() + '/cinnamon/extensions/' + UUID + "/6.0/" + shader_filename;
     let [ok, content] = GLib.file_get_contents(file_name);
     return (new TextDecoder().decode(content));
 }
@@ -125,7 +129,7 @@ function extendOffscreenViewport(paintContext, actor = null) {
     } catch (e) {
         if (!viewportErrorLogged) {
             viewportErrorLogged = true;
-            logError(e, "BlurCinnamon: couldn't extend the offscreen viewport");
+            logError(e, "CinnaFrost: couldn't extend the offscreen viewport");
         }
     }
 }

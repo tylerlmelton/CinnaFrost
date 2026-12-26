@@ -1,4 +1,4 @@
-// Blur Cinnamon: Blur some components of the Cinnamon Desktop
+// CinnaFrost: Blur and frost components of the Cinnamon Desktop (forked from Blur Cinnamon)
 
 // Copyright (c) 2026 Kevin Langman
 
@@ -49,7 +49,7 @@ const Gio             = imports.gi.Gio;
 const GObject         = imports.gi.GObject;
 const Gettext         = imports.gettext;
 
-const UUID = "BlurCinnamon@klangman";
+const UUID = "CinnaFrost@tylerlmelton";
 
 // Translation support: look in the extension's own catalog first, then fall back to Cinnamon's
 Gettext.bindtextdomain(UUID, GLib.get_home_dir() + "/.local/share/locale");
@@ -103,7 +103,6 @@ function importLocal(name) {
 const GaussianBlur = importLocal("gaussian_blur");
 const MonteCarloBlur = importLocal("monte_carlo_blur");
 const DualKawaseBlur = importLocal("dual_kawase_blur");
-const Kawase = importLocal("kawase_pyramid");
 const Refraction = importLocal("refraction");
 const CornerEffect = importLocal("corner");
 const EffectPool = importLocal("effect_base");
@@ -112,38 +111,10 @@ const Utils = importLocal("utils");
 const ANIMATION_TIME = 0.25;
 const AUTOHIDE_ANIMATION_TIME = 0.2;  // This is a copy of "Panel.AUTOHIDE_ANIMATION_TIME", we can't legally access it since it's a const and EC6 does not allow it
 
-const DualKawaseMode = {
-   Auto: "auto",
-   Pyramid: "pyramid",
-   Stable: "stable",
-};
-
-function useKawasePyramidForMode(mode, hasViewport = false) {
-   mode = mode ?? DualKawaseMode.Auto;
-   if (mode === DualKawaseMode.Stable)
-      return false;
-   if (mode === DualKawaseMode.Auto && !Kawase.isDefaultSupported())
-      return false;
-   return hasViewport || Kawase.supportsActor(null);
-}
-
-function useKawasePyramid(hasViewport = false) {
-   return useKawasePyramidForMode(settings?.dualKawaseMode, hasViewport);
-}
-
-function useLiquidGlassKawasePyramid(hasViewport = true) {
-   return useKawasePyramidForMode(settings?.liquidGlassBlurMode, hasViewport);
-}
-
-function dualKawaseKind(hasViewport = false) {
-   return useKawasePyramid(hasViewport)
-      ? Kawase.PyramidEffect : DualKawaseBlur.DualFilteringBlurEffect;
-}
-
 const BLUR_EFFECT_NAME = "blur";
 const DESAT_EFFECT_NAME = "desat";
 const CORNER_EFFECT_NAME = "corner";
-const NOCULL_EFFECT_NAME = "blurcinnamon-nocull";
+const NOCULL_EFFECT_NAME = "cinnafrost-nocull";
 // Popup menu accent actors that are only accented when the theme itself paints a background on them
 const THEME_CHECKED_ACCENT_CLASSES = ["menu-favorites-box", "appmenu-sidebar"];
 
@@ -155,7 +126,7 @@ const THEME_CHECKED_ACCENT_CLASSES = ["menu-favorites-box", "appmenu-sidebar"];
 // blur's sampling margin below the title bar picks up bare wallpaper. A plain Clutter.Effect has no
 // offscreen pass, so attaching it costs nothing beyond the extra overdraw of the windows underneath.
 const NoCullEffect = GObject.registerClass({
-   GTypeName: `BlurCinnamonNoCullEffect_${Math.floor(Math.random() * 100000) + 1}`
+   GTypeName: `CinnaFrostNoCullEffect_${Math.floor(Math.random() * 100000) + 1}`
 }, class NoCullEffect extends Clutter.Effect {});
 
 // The parent for all our blurred background actors. They have to sit just above the windows (global.window_group)
@@ -175,7 +146,7 @@ const PANEL_TRANSPARENT_STYLE = "border-image: none;  border-color: transparent;
 // Each generated stylesheet uses a new class (prefix + serial number): Cinnamon's St doesn't flush its cache of
 // computed theme nodes when a stylesheet is loaded/unloaded (GNOME Shell's St does), but the cache is keyed on the
 // parent node, so giving the panel a new class makes the panel and everything inside it compute fresh styles.
-const PANEL_HOVER_CLASS_PREFIX = "blurcinnamon-panel-";
+const PANEL_HOVER_CLASS_PREFIX = "cinnafrost-panel-";
 // Panel hover/highlight selectors that get the "dimmed background" treatment. The class names are set by Cinnamon's
 // JS (applet.js and the stock applets), not by the theme, so the same list works for every theme.
 const PANEL_HOVER_SELECTORS = [
@@ -279,38 +250,9 @@ function isLiquidGlassBlurType(blurType) {
    return blurType === BlurType.LiquidGlass || blurType === BlurType.DynamicLG;
 }
 
-// Inline style that hides the theme's border, but keeps its width so nothing changes size
-const HIDE_THEME_BORDER_STYLE = "border-image: none; border-color: transparent;";
-
-// The inline style to add to a tooltip, menu, notification, etc. that is blurred with blurType. Liquid Glass draws its
-// rim lighting along the outer edge, where the theme's border would cover it. The other blur types have no edge of
-// their own, so they keep the border. The result depends on the blur type and the "Hide theme borders" setting, so it
-// has to be applied again when either changes.
-function themeBorderStyle(blurType) {
-   return (settings.liquidGlassHideThemeBorders && isLiquidGlassBlurType(blurType)) ? HIDE_THEME_BORDER_STYLE : "";
-}
-
 // The "Blur intensity" setting acts as a percentage (0-100), scale it to the Liquid Glass maximum blur radius
 function liquidGlassBlurRadius(radius) {
    return Math.min(Refraction.MAX_BLUR_RADIUS, Math.max(0, radius) * Refraction.MAX_BLUR_RADIUS / 100);
-}
-
-// The fresnel_angle (in degrees) of the Liquid Glass glare for the "Glare direction" setting. The glare lights the
-// edge facing that way (0 is the top edge) and, a bit dimmer, the one opposite. panelPosition is the Panel.PanelLoc
-// of the panel the glass is for, or undefined when it isn't a panel's: "auto" lights the panel edge that faces the
-// desktop, and the top edge of anything else.
-function liquidGlassFresnelAngle(panelPosition) {
-   // A diagonal axis lights all 4 sides
-   if (settings.liquidGlassGlareDirection === "all")
-      return -45;
-   if (settings.liquidGlassGlareDirection === "auto") {
-      switch (panelPosition) {
-         case Panel.PanelLoc.top:   return 180;
-         case Panel.PanelLoc.left:  return 90;
-         case Panel.PanelLoc.right: return -90;
-      }
-   }
-   return 0;
 }
 
 // The Liquid Glass effect parameters based on the current settings and the given blur "radius" setting
@@ -320,13 +262,8 @@ function getLiquidGlassParams(radius) {
       blur_radius: liquidGlassBlurRadius(radius),
       edge_size: settings.liquidGlassEdgeSize,
       rim_width: settings.liquidGlassRimWidth,
-      reach: settings.liquidGlassReach,
       falloff: settings.liquidGlassFalloff,
       gloss: settings.liquidGlassGloss,
-      specular_strength: settings.liquidGlassSpecularStrength,
-      fresnel_angle: liquidGlassFresnelAngle(),   // BlurPanels._syncGlareDirection() sets the panels' own angle
-      edge_shadow: settings.liquidGlassEdgeShadow,
-      edge_glow: settings.liquidGlassEdgeGlow,
       tint: 0,   // The generic Tint strength and Tint color settings provide the tinting
       backdrop_zoom: settings.liquidGlassBackdropZoom,
       shadow: settings.liquidGlassShadow,
@@ -384,43 +321,6 @@ function printStackTrace(header) {
    log( "Stack:\n"+err.stack );
 }
 
-// Shell-owned backgrounds use Dual Kawase for the Liquid Glass setting because
-// neither Overview, Expo nor the 3D switcher has a glass shape to refract.
-function addShellBackgroundEffects(actor, blurType, radius, grain, saturation) {
-   const effects = [];
-   if (blurType > BlurType.None) {
-      const params = {radius, brightness: 1, width: 0, height: 0, grain};
-      let effect;
-      if (blurType === BlurType.Simple)
-         effect = new Clutter.BlurEffect();
-      else if (blurType === BlurType.Gaussian || blurType === BlurType.DynamicBlur)
-         effect = new GaussianBlur.GaussianBlurEffect(params);
-      else if (blurType === BlurType.MonteCarlo || blurType === BlurType.DynamicMC)
-         effect = new MonteCarloBlur.MonteCarloBlurEffect({...params, iterations: settings.montecarloIterations,
-            prefer_closer_pixels: settings.montecarloPerferCloserPixels, use_base_pixel: settings.montecarloUseBasePixel});
-      else
-         effect = new (dualKawaseKind())(params);
-      actor.add_effect_with_name(BLUR_EFFECT_NAME, effect);
-      effects.push(effect);
-   }
-   if (saturation < 100) {
-      const desat = new Clutter.DesaturateEffect({factor: (100 - saturation) / 100});
-      actor.add_effect_with_name(DESAT_EFFECT_NAME, desat);
-      effects.push(desat);
-   }
-   return effects;
-}
-
-function shellBackgroundTargets(background, blurType) {
-   // The 6.8 shell groups separate wallpaper actors for each monitor.
-   // Process them independently so the blur can't sample the next monitor.
-   if (dualKawaseKind() === Kawase.PyramidEffect &&
-       (staticBlurType(blurType) === BlurType.DualKawase || isLiquidGlassBlurType(blurType)) &&
-       typeof Main.createFullScreenBackground === "function")
-      return background.get_children();
-   return [background];
-}
-
 function _animateVisibleOverview() {
    if (this.visible || this.animationInProgress)
       return;
@@ -436,23 +336,29 @@ function _animateVisibleOverview() {
    let saturation = (settings.overviewOverride) ? settings.overviewSaturation : settings.saturation;
    let grain = (settings.overviewOverride) ? settings.overviewGrain : settings.grain;
 
-   // In 6.8 all existing children are monitor backgrounds. Older Overview
-   // appends a shade actor after the background.
-   let backgroundShade;
-   if (this._shadeEffect) {
-      backgroundShade = new St.Bin({style_class: 'workspace-overview-background-shade'});
-      backgroundShade.set_size(global.screen_width, global.screen_height);
-      this._background.add_child(backgroundShade);
-   } else {
-      backgroundShade = children.pop();
+   // Get the overview's background image and add the BlurEffect to it if configured to do so
+   // The Liquid Glass blur doesn't make any sense for the Overview so we'll default to Gaussian if the generic settings calls for Liquid Glass
+   let desktopBackground = children[0];
+   if (blurType > BlurType.None) {
+      let fx;
+      if (blurType === BlurType.Simple) {
+         fx = new Clutter.BlurEffect();
+      } else if (blurType === BlurType.Gaussian || blurType === BlurType.DynamicBlur || isLiquidGlassBlurType(blurType)) {
+         fx = new GaussianBlur.GaussianBlurEffect( { radius: radius, brightness: 1, width: 0, height: 0, grain: grain } );
+      } else if (blurType === BlurType.MonteCarlo || blurType === BlurType.DynamicMC) {
+         fx = new MonteCarloBlur.MonteCarloBlurEffect( { radius: radius, iterations: settings.montecarloIterations, prefer_closer_pixels: settings.montecarloPerferCloserPixels, use_base_pixel: settings.montecarloUseBasePixel, brightness: 1, width: 0, height: 0, grain: grain } );
+      } else { // Dual-Kawase
+         fx = new DualKawaseBlur.DualFilteringBlurEffect( { radius: radius, brightness: 1, width: 0, height: 0, grain: grain } );
+      }
+      desktopBackground.add_effect_with_name( BLUR_EFFECT_NAME, fx );
    }
-   for (const background of children)
-      addShellBackgroundEffects(background, blurType, radius, grain, saturation);
-   if (!backgroundShade)
-      return;
-
-   // Dim the backgroundShade by making the black/"Color blend" color less see-through by the configured percentage
-   const [, color] = Clutter.Color.from_string(blendColor);
+   if (saturation<100) {
+      let desat = new Clutter.DesaturateEffect({factor: (100-saturation)/100});
+      desktopBackground.add_effect_with_name( DESAT_EFFECT_NAME, desat );
+   }
+   // Get the overview's backgroundShade child and set it's color to see-through solid black/"Color blend" color
+   let backgroundShade = children[1];
+   let [ret,color] = Clutter.Color.from_string( blendColor );
    backgroundShade.set_opacity(0);
    backgroundShade.set_background_color(color);
 
@@ -475,9 +381,25 @@ function _animateVisibleExpo() {
    let saturation = (settings.expoOverride) ? settings.expoSaturation : settings.saturation;
    let grain = (settings.expoOverride) ? settings.expoGrain : settings.grain;
 
-   for (const background of shellBackgroundTargets(this._background, blurType))
-      addShellBackgroundEffects(background, blurType, radius, grain, saturation);
-
+   // The Liquid Glass blur doesn't make any sense for the Expo so we'll default to Gaussian if the generic settings calls for Liquid Glass
+   let desktopBackground = this._background
+   if (blurType > BlurType.None) {
+      let fx;
+      if (blurType === BlurType.Simple) {
+         fx =  new Clutter.BlurEffect();
+      } else if (blurType === BlurType.Gaussian || blurType === BlurType.DynamicBlur || isLiquidGlassBlurType(blurType)) {
+         fx = new GaussianBlur.GaussianBlurEffect( {radius: radius, brightness: 1, width: 0, height: 0, grain: grain} );
+      } else if (blurType === BlurType.MonteCarlo || blurType === BlurType.DynamicMC) {
+         fx = new MonteCarloBlur.MonteCarloBlurEffect( { radius: radius, iterations: settings.montecarloIterations, prefer_closer_pixels: settings.montecarloPerferCloserPixels, use_base_pixel: settings.montecarloUseBasePixel, brightness: 1, width: 0, height: 0, grain: grain } );
+      } else { // Dual-Kawase
+         fx = new DualKawaseBlur.DualFilteringBlurEffect( { radius: radius, brightness: 1, width: 0, height: 0, grain: grain } );
+      }
+      desktopBackground.add_effect_with_name( BLUR_EFFECT_NAME, fx );
+   }
+   if (saturation<100) {
+      let desat = new Clutter.DesaturateEffect({factor: (100-saturation)/100});
+      desktopBackground.add_effect_with_name( DESAT_EFFECT_NAME, desat );
+   }
    // Create a shade, set it's color in accordance with the settings and make it invisible
    let backgroundShade = new St.Bin({style_class: 'workspace-overview-background-shade'});
    this._backgroundShade = backgroundShade;
@@ -502,8 +424,27 @@ function _showAppSwitcher3D(...params) {
       let saturation = (settings.appswitcherOverride) ? settings.appswitcherSaturation : settings.saturation;
       let grain = (settings.appswitcherOverride) ? settings.appswitcherGrain : settings.grain;
 
-      this._blurCinnamonBackgroundEffects = shellBackgroundTargets(this._background, blurType)
-         .flatMap(background => addShellBackgroundEffects(background, blurType, radius, grain, saturation));
+      // The Liquid Glass blur doesn't make any sense for the 3dAppSwicher so we'll default to Gaussian of the generic settings calls for Liquid Glass
+      let desktopBackground = this._background
+      if (blurType > BlurType.None) {
+         let fx;
+         if (blurType === BlurType.Simple) {
+            fx =  new Clutter.BlurEffect();
+         } else if (blurType === BlurType.Gaussian || blurType === BlurType.DynamicBlur || isLiquidGlassBlurType(blurType)) {
+            fx = new GaussianBlur.GaussianBlurEffect( {radius: radius, brightness: 1, width: 0, height: 0, grain: grain} );
+         } else if (blurType === BlurType.MonteCarlo || blurType === BlurType.DynamicMC) {
+            fx = new MonteCarloBlur.MonteCarloBlurEffect( { radius: radius, iterations: settings.montecarloIterations, prefer_closer_pixels: settings.montecarloPerferCloserPixels, use_base_pixel: settings.montecarloUseBasePixel, brightness: 1, width: 0, height: 0, grain: grain } );
+         } else { // Dual-Kawase
+            fx = new DualKawaseBlur.DualFilteringBlurEffect( { radius: radius, brightness: 1, width: 0, height: 0, grain: grain } );
+         }
+         desktopBackground.add_effect_with_name( BLUR_EFFECT_NAME, fx );
+         this._cinnaFrostBlurEffect = fx;
+      }
+      if (saturation<100) {
+         let desat = new Clutter.DesaturateEffect({factor: (100-saturation)/100});
+         desktopBackground.add_effect_with_name( DESAT_EFFECT_NAME, desat );
+         this._cinnaFrostDesatEffect = desat;
+      }
 
       let [ret,color] = Clutter.Color.from_string( blendColor );
       if (!ret) { [ret,color] = Clutter.Color.from_string( "rgba(0,0,0,0)" ); }
@@ -522,9 +463,12 @@ function _showAppSwitcher3D(...params) {
 }
 
 function _hideAppSwitcher3D(...params) {
-   for (const effect of this._blurCinnamonBackgroundEffects ?? [])
-      effect.get_actor()?.remove_effect(effect);
-   this._blurCinnamonBackgroundEffects = null;
+   if (this._background && this._cinnaFrostBlurEffect) {
+      this._background.remove_effect(this._cinnaFrostBlurEffect);
+   }
+   if (this._background && this._cinnaFrostDesatEffect) {
+      this._background.remove_effect(this._cinnaFrostDesatEffect);
+   }
 
    // Enable all panels
    if (settings.appswitcherDisablePanels) {
@@ -541,11 +485,11 @@ function _hideAppSwitcher3D(...params) {
 }
 
 function _sizeChangeWindowDoneWindowManager(cinnamonwm, actor) {
-   if (actor._blurCinnamonDataWindow) {
-      actor._blurCinnamonDataWindow.effectThis._setClip(actor);
+   if (actor._cinnaFrostDataWindow) {
+      actor._cinnaFrostDataWindow.effectThis._setClip(actor);
    }
-   if (actor._blurCinnamonDataFocusEffect) {
-      actor._blurCinnamonDataFocusEffect.effectThis._setClip();
+   if (actor._cinnaFrostDataFocusEffect) {
+      actor._cinnaFrostDataFocusEffect.effectThis._setClip();
    }
    originalSizeChangeWindowDone.apply(this, [cinnamonwm, actor]);
 }
@@ -592,26 +536,11 @@ const VIEWPORT_EDGE_PAD = 3;
 // How many pixels a wrapped viewport must extend past the visible rect, on every side, so that the blur
 // effect always has real, correctly cloned content to sample for every visible pixel. Each blur effect
 // reports its own maximum sampling distance through sample_reach (see the .js file of each effect).
-function getViewportMargin(viewport, rect, stageRect = rect) {
-   const effect = viewport.get_effect(BLUR_EFFECT_NAME);
-   if (!effect) return 0;
-   let reach;
-   if (effect.get_sampling_margin) {
-      const [x, y, w, h] = stageRect;
-      let scale = 1;
-      for (const monitor of Main.layoutManager.monitors) {
-         if (rectOverlap(x, y, x + w, y + h, monitor.x, monitor.y,
-             monitor.x + monitor.width, monitor.y + monitor.height)) {
-            scale = Math.max(scale, global.display.get_monitor_scale?.(monitor.index) || 1);
-         }
-      }
-      // Clutter may still report the old scale before the viewport is allocated.
-      reach = Math.max(effect.get_sampling_margin(rect[2], rect[3], scale),
-         effect.get_sampling_margin(rect[2], rect[3]));
-   } else {
-      reach = effect.sample_reach;
-   }
-   return reach ? Math.ceil(reach) + VIEWPORT_EDGE_PAD : 0;
+function getViewportMargin(viewport) {
+   let effect = viewport.get_effect(BLUR_EFFECT_NAME);
+   if (!effect || !effect.sample_reach)
+      return 0;
+   return Math.ceil(effect.sample_reach) + VIEWPORT_EDGE_PAD;
 }
 
 // The area a blur over the given visible rect may sample, as [x, y, width, height]: the box around the monitors
@@ -672,7 +601,7 @@ function getBackgroundClip(background) {
    // *expanded* rect (the visible rect plus the blur's sampling margin - see _applyBackgroundClip()).
    // That expanded rect is what CloneManager must use to decide which windows need cloning, since the
    // blur samples the whole margin, not just the visible rect.
-   if (background._blurCinnamonViewport)
+   if (background._cinnaFrostViewport)
       return background.get_clip();
    let effect = background.get_effect(CORNER_EFFECT_NAME);
    let clip;
@@ -720,7 +649,7 @@ function stopArtifactMitigationGuard() {
 // Queue a redraw of the first drawn clone above "actor" in background's z-order, if the two windows overlap.
 // Returns true if a redraw was queued.
 function redrawCloneAbove(background, actor) {
-   let clones = background._blurCinnamonWinClones;
+   let clones = background._cinnaFrostWinClones;
    if (!clones) {
       return false;
    }
@@ -736,7 +665,7 @@ function redrawCloneAbove(background, actor) {
    // so redrawing it does nothing; its effect clone, if any, is what is visible in its place.
    for (let i = idx+1 ; i < clones.length ; i++) {
       let next = clones[i];
-      let fx = next._blurCinnamonEffectClone;
+      let fx = next._cinnaFrostEffectClone;
       let nextDrawn = next.visible && next.opacity > 0;
       if (!nextDrawn && !fx) {
          continue;
@@ -805,7 +734,7 @@ function disconnectArtifactMitigation(windowClone) {
 }
 
 function getWindowCloneRect(metaWindow, background) {
-   if (background._blurCinnamonName !== "OsdWindow") {
+   if (background._cinnaFrostName !== "OsdWindow") {
       let rect = metaWindow.get_buffer_rect();
       // For a window's blur to stay on while a workspace switch slides the windows, the windows in
       // it have to be where they are drawn now, not where they will end up. Only a window's position
@@ -813,7 +742,7 @@ function getWindowCloneRect(metaWindow, background) {
       // by its own animation keeps its buffer rect, and a translation isn't followed either.
       // The other backgrounds (panels, menus, ...) place their clones as they always did.
       let actor = metaWindow.get_compositor_private();
-      if (background._blurCinnamonMetaWindowOwner && actor && actor.scale_x === 1 && actor.scale_y === 1) {
+      if (background._cinnaFrostMetaWindowOwner && actor && actor.scale_x === 1 && actor.scale_y === 1) {
          let [x, y] = _stagePosition(actor);
          return { x: x, y: y, width: rect.width, height: rect.height };
       }
@@ -835,7 +764,7 @@ function getWindowCloneRect(metaWindow, background) {
 
 function updateWindowCloneGeometry(windowClone, background, rect) {
    windowClone.set_position(rect.x, rect.y);
-   if (background._blurCinnamonName === "OsdWindow")
+   if (background._cinnaFrostName === "OsdWindow")
       windowClone.set_size(rect.width, rect.height);
 }
 
@@ -858,11 +787,11 @@ function findCloneLoop(background, source) {
       seen.add(actor);
       if (actor.contains(background))
          loop = true;
-      let bg = actor._blurCinnamonDataWindow ? actor._blurCinnamonDataWindow.background : null;
-      if (!bg || !bg._blurCinnamonWinClones)
+      let bg = actor._cinnaFrostDataWindow ? actor._cinnaFrostDataWindow.background : null;
+      if (!bg || !bg._cinnaFrostWinClones)
          continue;
       visited.push(bg);
-      for (const clone of bg._blurCinnamonWinClones)
+      for (const clone of bg._cinnaFrostWinClones)
          stack.push(clone.get_source());
    }
    return loop ? visited : null;
@@ -871,23 +800,23 @@ function findCloneLoop(background, source) {
 // Log a clone loop that was refused and rescan the backgrounds on it, so they rebuild their clones
 // from the current stacking order.
 function refuseCloneLoop(background, metaWindow, loopBackgrounds) {
-   let owner = background._blurCinnamonMetaWindowOwner;
-   let names = loopBackgrounds.map( (bg) => bg._blurCinnamonMetaWindowOwner ? `"${bg._blurCinnamonMetaWindowOwner.get_title()}"` : bg._blurCinnamonName );
-   log( `BlurCinnamon: not cloning "${metaWindow.get_title()}" into the background of ${owner ? `"${owner.get_title()}"` : background._blurCinnamonName}, it would paint itself through ${names.join(" -> ")}` );
+   let owner = background._cinnaFrostMetaWindowOwner;
+   let names = loopBackgrounds.map( (bg) => bg._cinnaFrostMetaWindowOwner ? `"${bg._cinnaFrostMetaWindowOwner.get_title()}"` : bg._cinnaFrostName );
+   log( `CinnaFrost: not cloning "${metaWindow.get_title()}" into the background of ${owner ? `"${owner.get_title()}"` : background._cinnaFrostName}, it would paint itself through ${names.join(" -> ")}` );
    for (const bg of loopBackgrounds)
-      cloneWindowsForBackground(bg, bg._blurCinnamonDesktopOnly);
-   cloneWindowsForBackground(background, background._blurCinnamonDesktopOnly);
+      cloneWindowsForBackground(bg, bg._cinnaFrostDesktopOnly);
+   cloneWindowsForBackground(background, background._cinnaFrostDesktopOnly);
 }
 
 function createWindowClone(metaWindow, background, desktopOnly) {
    // The wallpaper already comes from the WallpaperTracker clone at the bottom of the group
    if (hasStaticWallpaper(background) && isWallpaperWindow(metaWindow))
       return null;
-   let owner = background._blurCinnamonMetaWindowOwner;
+   let owner = background._cinnaFrostMetaWindowOwner;
    if (background.is_mapped() && owner !== metaWindow && (!desktopOnly || metaWindow.get_window_type() === Meta.WindowType.DESKTOP) &&
       (!owner || owner.get_window_type() !== Meta.WindowType.DESKTOP || metaWindow.get_window_type() === Meta.WindowType.DESKTOP) ) {
       // Debugging check
-      if( background._blurCinnamonWinClones.find( (element) => element._metaWindow === metaWindow) ) {
+      if( background._cinnaFrostWinClones.find( (element) => element._metaWindow === metaWindow) ) {
          log( `Warning! Tried to add a window clone to a background that already has a clone for that window.` );
          return;
       }
@@ -897,8 +826,8 @@ function createWindowClone(metaWindow, background, desktopOnly) {
          return null;
       // Remove any clones of the backgrounds window in metaWindow's clones. Required to avoid a recurrsion during painting.
       if (owner && compositor) {
-         let blurData = compositor._blurCinnamonDataWindow;
-         if (blurData && blurData.background &&  blurData.background._blurCinnamonWinClones) {
+         let blurData = compositor._cinnaFrostDataWindow;
+         if (blurData && blurData.background &&  blurData.background._cinnaFrostWinClones) {
             destroyClones(blurData.background, (clone) => clone._metaWindow === owner );
          }
       }
@@ -911,20 +840,20 @@ function createWindowClone(metaWindow, background, desktopOnly) {
       updateWindowCloneGeometry(windowClone, background, rect);
       cloneCount++;
       if (owner) {
-         debugMsg( `Created clone ${windowClone} of ${metaWindow.get_title()}/${metaWindow.get_id()} for background ${background._blurCinnamonName} "${owner.get_title()}"/"${owner.get_wm_class()}"` );
+         debugMsg( `Created clone ${windowClone} of ${metaWindow.get_title()}/${metaWindow.get_id()} for background ${background._cinnaFrostName} "${owner.get_title()}"/"${owner.get_wm_class()}"` );
       } else {
-         debugMsg( `Created clone ${windowClone} of ${metaWindow.get_title()}/${metaWindow.get_id()} for background ${background._blurCinnamonName}` );
+         debugMsg( `Created clone ${windowClone} of ${metaWindow.get_title()}/${metaWindow.get_id()} for background ${background._cinnaFrostName}` );
       }
-      if (metaWindow.get_window_type() === Meta.WindowType.DESKTOP && background._blurCinnamonDeskletClone) {
-         background._blurCinnamonGroup.insert_child_below(windowClone, background._blurCinnamonDeskletClone);
+      if (metaWindow.get_window_type() === Meta.WindowType.DESKTOP && background._cinnaFrostDeskletClone) {
+         background._cinnaFrostGroup.insert_child_below(windowClone, background._cinnaFrostDeskletClone);
       } else {
-         background._blurCinnamonGroup.insert_child_below(windowClone, background._blurCinnamonDimmer);
+         background._cinnaFrostGroup.insert_child_below(windowClone, background._cinnaFrostDimmer);
       }
       // Set the source only after the clone is in the group. Mapping a clone that has a source reads
       // its allocation, and from inside a window's allocation that runs a nested stage relayout that
       // drops the window group's pending relayout. With no source yet, mapping doesn't read it.
       windowClone.set_source(compositor);
-      background._blurCinnamonWinClones.push(windowClone);
+      background._cinnaFrostWinClones.push(windowClone);
       windowClone._metaWindow = metaWindow;
       if (settings.windowArtifactMitigation && owner) {
          connectArtifactMitigation(background, windowClone, compositor);
@@ -932,8 +861,8 @@ function createWindowClone(metaWindow, background, desktopOnly) {
       // Follow the window actor's opacity and any Burn-My-Windows effect container (see
       // syncWindowCloneWithSource()). Done after the clone is in the group, since an effect
       // clone gets inserted right above it.
-      windowClone._blurCinnamonSource = compositor;
-      windowClone._blurCinnamonOpacityId = compositor.connect("notify::opacity", () => syncWindowCloneWithSource(background, windowClone));
+      windowClone._cinnaFrostSource = compositor;
+      windowClone._cinnaFrostOpacityId = compositor.connect("notify::opacity", () => syncWindowCloneWithSource(background, windowClone));
       syncWindowCloneWithSource(background, windowClone);
       return windowClone;
    } else {
@@ -1098,26 +1027,26 @@ function _stageRectInActorCoordinates([ox, oy, sx, sy], [stageX, stageY, stageWi
 }
 
 function _positionEffectClone(windowClone) {
-   let fx = windowClone._blurCinnamonEffectClone;
-   if (fx && windowClone._blurCinnamonEffectSource) {
-      let [x, y] = _stagePosition(windowClone._blurCinnamonEffectSource);
+   let fx = windowClone._cinnaFrostEffectClone;
+   if (fx && windowClone._cinnaFrostEffectSource) {
+      let [x, y] = _stagePosition(windowClone._cinnaFrostEffectSource);
       fx.set_position(Math.round(x), Math.round(y));
    }
 }
 
 function _destroyEffectClone(windowClone) {
-   let fx = windowClone._blurCinnamonEffectClone;
+   let fx = windowClone._cinnaFrostEffectClone;
    if (!fx) return;
-   for (let [obj, id] of windowClone._blurCinnamonEffectHandlers) {
+   for (let [obj, id] of windowClone._cinnaFrostEffectHandlers) {
       try {
          obj.disconnect(id);
       } catch (e) {
          // Already destroyed together with the BMW container.
       }
    }
-   delete windowClone._blurCinnamonEffectHandlers;
-   delete windowClone._blurCinnamonEffectSource;
-   delete windowClone._blurCinnamonEffectClone;
+   delete windowClone._cinnaFrostEffectHandlers;
+   delete windowClone._cinnaFrostEffectSource;
+   delete windowClone._cinnaFrostEffectClone;
    let parent = fx.get_parent();
    if (parent) parent.remove_child(fx);
    fx.destroy();
@@ -1125,7 +1054,7 @@ function _destroyEffectClone(windowClone) {
 
 // Keep the effect clone directly above its window clone (call after restacking windowClone).
 function restackEffectClone(windowClone) {
-   let fx = windowClone._blurCinnamonEffectClone;
+   let fx = windowClone._cinnaFrostEffectClone;
    let parent = windowClone.get_parent();
    if (fx && parent && fx.get_parent() === parent) {
       parent.set_child_above_sibling(fx, windowClone);
@@ -1135,7 +1064,7 @@ function restackEffectClone(windowClone) {
 // Make windowClone look like its source window actor right now: same opacity, and while a BMW
 // effect runs elsewhere, a clone of the BMW effect container stacked right above it.
 function syncWindowCloneWithSource(background, windowClone) {
-   let source = windowClone._blurCinnamonSource;
+   let source = windowClone._cinnaFrostSource;
    if (!source) return;
    windowClone.opacity = source.opacity;
 
@@ -1145,7 +1074,7 @@ function syncWindowCloneWithSource(background, windowClone) {
    if (container && (container.contains(background) || !container.get_stage())) {
       container = null;
    }
-   if (container === (windowClone._blurCinnamonEffectSource || null)) {
+   if (container === (windowClone._cinnaFrostEffectSource || null)) {
       return;
    }
    _destroyEffectClone(windowClone);
@@ -1160,8 +1089,8 @@ function syncWindowCloneWithSource(background, windowClone) {
    parent.insert_child_above(fx, windowClone);
    // Source set after inserting, for the same reason as in createWindowClone()
    fx.set_source(container);
-   windowClone._blurCinnamonEffectClone = fx;
-   windowClone._blurCinnamonEffectSource = container;
+   windowClone._cinnaFrostEffectClone = fx;
+   windowClone._cinnaFrostEffectSource = container;
    // BMW moves the canvas (unscaled-canvas effects) or the layer group holding the container
    // (layered effects) once a frame while a window opens; follow any of them.
    let handlers = [];
@@ -1170,9 +1099,9 @@ function syncWindowCloneWithSource(background, windowClone) {
       handlers.push([a, a.connect("notify::y", () => _positionEffectClone(windowClone))]);
    }
    handlers.push([container, container.connect("destroy", () => _destroyEffectClone(windowClone))]);
-   windowClone._blurCinnamonEffectHandlers = handlers;
+   windowClone._cinnaFrostEffectHandlers = handlers;
    _positionEffectClone(windowClone);
-   debugMsg( `Cloned the Burn-My-Windows effect of "${windowClone._metaWindow ? windowClone._metaWindow.get_title() : "?"}" into background ${background._blurCinnamonName}` );
+   debugMsg( `Cloned the Burn-My-Windows effect of "${windowClone._metaWindow ? windowClone._metaWindow.get_title() : "?"}" into background ${background._cinnaFrostName}` );
 }
 
 // Destroy a clone, but does not remove the clone reference
@@ -1180,52 +1109,52 @@ function _destroyWindowClone(windowClone, background) {
    if (!windowClone._metaWindow) {
       debugMsg( `No _metaWindow for clone ${windowClone}` );
    }
-   if (background._blurCinnamonMetaWindowOwner) {
-      debugMsg( `Removing clone ${windowClone} of "${windowClone._metaWindow.get_title()}"/${windowClone._metaWindow.get_id()} from background ${background._blurCinnamonName} / ${background._blurCinnamonMetaWindowOwner.get_title()} with ${background._blurCinnamonWinClones.length} clones` );
+   if (background._cinnaFrostMetaWindowOwner) {
+      debugMsg( `Removing clone ${windowClone} of "${windowClone._metaWindow.get_title()}"/${windowClone._metaWindow.get_id()} from background ${background._cinnaFrostName} / ${background._cinnaFrostMetaWindowOwner.get_title()} with ${background._cinnaFrostWinClones.length} clones` );
    } else {
-      debugMsg( `Removing clone ${windowClone} of "${windowClone._metaWindow.get_title()}"/${windowClone._metaWindow.get_id()} from background ${background._blurCinnamonName} with ${background._blurCinnamonWinClones.length} clones` );
+      debugMsg( `Removing clone ${windowClone} of "${windowClone._metaWindow.get_title()}"/${windowClone._metaWindow.get_id()} from background ${background._cinnaFrostName} with ${background._cinnaFrostWinClones.length} clones` );
    }
    disconnectArtifactMitigation(windowClone);
-   if (windowClone._blurCinnamonOpacityId) {
+   if (windowClone._cinnaFrostOpacityId) {
       try {
-         windowClone._blurCinnamonSource.disconnect(windowClone._blurCinnamonOpacityId);
+         windowClone._cinnaFrostSource.disconnect(windowClone._cinnaFrostOpacityId);
       } catch (e) {
          // The window actor is already gone (closed window), its handlers went with it.
       }
-      delete windowClone._blurCinnamonOpacityId;
+      delete windowClone._cinnaFrostOpacityId;
    }
-   delete windowClone._blurCinnamonSource;
+   delete windowClone._cinnaFrostSource;
    _destroyEffectClone(windowClone);
-   background._blurCinnamonGroup.remove_child(windowClone);
+   background._cinnaFrostGroup.remove_child(windowClone);
    windowClone.destroy();
    cloneCount--;
 }
 
 // Destroy and removes the referece to the clone.
-// This should never be called from within a forEach on _blurCinnamonWinClones since this function mutates the array
+// This should never be called from within a forEach on _cinnaFrostWinClones since this function mutates the array
 // Use destroyClones() instead!
 function destroyWindowClone(windowClone, background) {
    _destroyWindowClone(windowClone, background);
-   let idx = background._blurCinnamonWinClones.indexOf(windowClone);
+   let idx = background._cinnaFrostWinClones.indexOf(windowClone);
    if (idx != -1 ) {
-      background._blurCinnamonWinClones.splice(idx, 1);
-      debugMsg( `Removed clone array element idx ${idx} leaving ${background._blurCinnamonWinClones.length} clones in the array` );
+      background._cinnaFrostWinClones.splice(idx, 1);
+      debugMsg( `Removed clone array element idx ${idx} leaving ${background._cinnaFrostWinClones.length} clones in the array` );
    }
 }
 
 function destroyAllWindowsClones(background) {
-   debugMsg( `Removing ${background._blurCinnamonWinClones.length} window clones from background ${background}` );
-   background._blurCinnamonWinClones.forEach( (windowClone) => {
+   debugMsg( `Removing ${background._cinnaFrostWinClones.length} window clones from background ${background}` );
+   background._cinnaFrostWinClones.forEach( (windowClone) => {
       _destroyWindowClone(windowClone, background);
    });
    // Remove all references!
-   background._blurCinnamonWinClones = [];
+   background._cinnaFrostWinClones = [];
 }
 
 function destroyClones(background, shouldDestroy) {
-   for( let i=background._blurCinnamonWinClones.length-1 ; i >= 0 ; i-- ) {
-      if (shouldDestroy(background._blurCinnamonWinClones[i])) {
-         destroyWindowClone(background._blurCinnamonWinClones[i], background);
+   for( let i=background._cinnaFrostWinClones.length-1 ; i >= 0 ; i-- ) {
+      if (shouldDestroy(background._cinnaFrostWinClones[i])) {
+         destroyWindowClone(background._cinnaFrostWinClones[i], background);
       }
    }
 }
@@ -1233,7 +1162,7 @@ function destroyClones(background, shouldDestroy) {
 // Remove clones not in the new list of clones, add clones for windows not in the existing list of clones
 function applyNewCloneList(background, windowsToClone, desktopOnly) {
    // Hide all clones that are no longer needed
-   let clones = background._blurCinnamonWinClones;
+   let clones = background._cinnaFrostWinClones;
    clones.forEach( (clone) => {
       if (!windowsToClone.includes(clone._metaWindow)) {
          clone.hide();
@@ -1241,13 +1170,13 @@ function applyNewCloneList(background, windowsToClone, desktopOnly) {
    });
    // Reorder and/or add any missing clones.
    windowsToClone.forEach( (metaWindow) => {
-      if (background.is_mapped() && background._blurCinnamonMetaWindowOwner !== metaWindow && (!desktopOnly || metaWindow.get_window_type() === Meta.WindowType.DESKTOP)) {
+      if (background.is_mapped() && background._cinnaFrostMetaWindowOwner !== metaWindow && (!desktopOnly || metaWindow.get_window_type() === Meta.WindowType.DESKTOP)) {
          let idx = clones.findIndex( (clone) => clone._metaWindow === metaWindow );
          if (idx !==-1) {
-            if (metaWindow.get_window_type() === Meta.WindowType.DESKTOP && background._blurCinnamonDeskletClone) {
-               background._blurCinnamonGroup.insert_child_below(clones[idx], background._blurCinnamonDeskletClone);
+            if (metaWindow.get_window_type() === Meta.WindowType.DESKTOP && background._cinnaFrostDeskletClone) {
+               background._cinnaFrostGroup.insert_child_below(clones[idx], background._cinnaFrostDeskletClone);
             } else {
-               background._blurCinnamonGroup.insert_child_below(clones[idx], background._blurCinnamonDimmer);
+               background._cinnaFrostGroup.insert_child_below(clones[idx], background._cinnaFrostDimmer);
             }
             restackEffectClone(clones[idx]);
          } else {
@@ -1257,7 +1186,7 @@ function applyNewCloneList(background, windowsToClone, desktopOnly) {
    });
    // Remove all hidden clones on idle to avoid issues (do we really need to do it at idle??)
    Mainloop.idle_add( () => {
-      if (!background._blurCinnamonWinClones) {
+      if (!background._cinnaFrostWinClones) {
          return;
       }
       destroyClones(background, (clone) => !clone.is_visible());
@@ -1300,9 +1229,9 @@ function windowIsOnWorkspace(metaWindow, workspace) {
 }
 
 function cancelWindowCloneUpdate(background) {
-    if (background._blurCinnamonCloneUpdateId) {
-        Meta.later_remove(background._blurCinnamonCloneUpdateId);
-        delete background._blurCinnamonCloneUpdateId;
+    if (background._cinnaFrostCloneUpdateId) {
+        Meta.later_remove(background._cinnaFrostCloneUpdateId);
+        delete background._cinnaFrostCloneUpdateId;
     }
 }
 
@@ -1319,23 +1248,23 @@ function cancelWindowCloneUpdate(background) {
 // blurred one is missing from the blur for a frame). A later is outside "notify::focus-window", and Muffin
 // syncs the stack in an earlier later of the same frame, so sort_windows_by_stacking() is right by then.
 function cloneWindowsForBackground(background, desktopOnly, beforeRedraw = false) {
-  if (background._blurCinnamonName === "OsdWindow" || beforeRedraw) {
-      if (!background._blurCinnamonWinClones || background._blurCinnamonCloneUpdateId)
+  if (background._cinnaFrostName === "OsdWindow" || beforeRedraw) {
+      if (!background._cinnaFrostWinClones || background._cinnaFrostCloneUpdateId)
           return;
-      background._blurCinnamonCloneUpdateId = Meta.later_add(Meta.LaterType.BEFORE_REDRAW, () => {
-        delete background._blurCinnamonCloneUpdateId;
+      background._cinnaFrostCloneUpdateId = Meta.later_add(Meta.LaterType.BEFORE_REDRAW, () => {
+        delete background._cinnaFrostCloneUpdateId;
         cloneWindowsForBackgroundNow(background, desktopOnly);
         return false;
       });
       return;
   }
    //Promise.resolve().then( () => cloneWindowsForBackgroundNow(background, desktopOnly) );
-   background._blurCinnamonRecloneDesktopOnly = desktopOnly;
-   if (background._blurCinnamonRecloneId)
+   background._cinnaFrostRecloneDesktopOnly = desktopOnly;
+   if (background._cinnaFrostRecloneId)
       return;
-   background._blurCinnamonRecloneId = Mainloop.idle_add( () => {
-      background._blurCinnamonRecloneId = 0;
-      cloneWindowsForBackgroundNow(background, background._blurCinnamonRecloneDesktopOnly);
+   background._cinnaFrostRecloneId = Mainloop.idle_add( () => {
+      background._cinnaFrostRecloneId = 0;
+      cloneWindowsForBackgroundNow(background, background._cinnaFrostRecloneDesktopOnly);
       return false;
    });
 }
@@ -1347,13 +1276,13 @@ function cloneWindowsForBackground(background, desktopOnly, beforeRedraw = false
 // desktopOnly: bool, true when the background should only show desktop clones
 function cloneWindowsForBackgroundNow(background, desktopOnly) {
    cancelWindowCloneUpdate(background);
-   // addBackground() will create an empty _blurCinnamonWinClones array. If we
+   // addBackground() will create an empty _cinnaFrostWinClones array. If we
    // don't see that array now then the background must have been already deleted
    // so we can safely just abort this call.
-   if (!background._blurCinnamonWinClones) {
+   if (!background._cinnaFrostWinClones) {
       return;
    }
-   let isOsd = background._blurCinnamonName === "OsdWindow";
+   let isOsd = background._cinnaFrostName === "OsdWindow";
    let [blurX, blurY, blurWidth, blurHeight] = getBackgroundClip(background);
    if (blurWidth===0 || blurHeight===0 || !background.is_mapped()) {
       debugMsg( `Blurred background is zero size or unmapped: width ${blurWidth}  height ${blurHeight}  mapped ${background.is_mapped()}` );
@@ -1362,7 +1291,7 @@ function cloneWindowsForBackgroundNow(background, desktopOnly) {
    let blurX2 = blurX + blurWidth;
    let blurY2 = blurY + blurHeight;
    let windowsToClone = [];
-   let metaWindowOwner = background._blurCinnamonMetaWindowOwner;
+   let metaWindowOwner = background._cinnaFrostMetaWindowOwner;
    // A closing window's blur stays on until its animation ends. That window is no longer found among
    // the windows below, so the windows above it would be cloned too. Its clones are left as they are.
    if (metaWindowOwner && !metaWindowOwner.get_compositor_private())
@@ -1420,7 +1349,7 @@ function cloneWindowsForBackgroundNow(background, desktopOnly) {
    }
 
    // Deal with the existing clones
-   let clones = background._blurCinnamonWinClones;
+   let clones = background._cinnaFrostWinClones;
    if (clones.length > 0) {
       // Check if we have any changes to worry about
       if (windowsToClone.length === clones.length) {
@@ -1447,7 +1376,7 @@ function cloneWindowsForBackgroundNow(background, desktopOnly) {
       destroyAllWindowsClones(background);
    }
    // Create all the needed clones
-   debugMsg( `Creating ${windowsToClone.length} clones for Background of ${background._blurCinnamonName}` );
+   debugMsg( `Creating ${windowsToClone.length} clones for Background of ${background._cinnaFrostName}` );
    if (metaWindowOwner) {
       debugMsg( `Window: ${metaWindowOwner.get_title()}/${metaWindowOwner.get_id()}` );
    }
@@ -1522,7 +1451,7 @@ class CloneManager {
       for (let signal of WINDOW_EFFECT_SIGNALS) {
          this._signalManager.connect(global.window_manager, signal, (wm, actor) => {
             let metaWindow = actor.get_meta_window();
-            if (metaWindow && metaWindow._blurCinnamonAllocEventID)
+            if (metaWindow && metaWindow._cinnaFrostAllocEventID)
                this._queueAllocationChanged(metaWindow);
          });
       }
@@ -1535,7 +1464,7 @@ class CloneManager {
       debugMsg( "UI Scale Changed" );
       this._backgrounds.forEach( (background) => destroyAllWindowsClones(background) );
       // Delay creating closes to avoid issues with an instance destroy/create sequence
-      this._backgrounds.forEach( (background) => cloneWindowsForBackground(background, background._blurCinnamonDesktopOnly) );
+      this._backgrounds.forEach( (background) => cloneWindowsForBackground(background, background._cinnaFrostDesktopOnly) );
    }
 
    getBackgroundCount() {
@@ -1546,7 +1475,7 @@ class CloneManager {
       debugMsg( "Clip Changed" );
       let idx = this._backgrounds.indexOf(background);
       if (idx!==-1) {
-         cloneWindowsForBackground(background, background._blurCinnamonDesktopOnly);
+         cloneWindowsForBackground(background, background._cinnaFrostDesktopOnly);
       }
    }
 
@@ -1556,15 +1485,15 @@ class CloneManager {
    backgroundClipChangedNow(background) {
       let idx = this._backgrounds.indexOf(background);
       if (idx!==-1) {
-         cloneWindowsForBackgroundNow(background, background._blurCinnamonDesktopOnly);
+         cloneWindowsForBackgroundNow(background, background._cinnaFrostDesktopOnly);
       }
    }
 
    updateArtifactMitigation() {
       debugMsg( "Update Artifact Mitigation" );
       this._backgrounds.forEach( (background) => {
-         if (background._blurCinnamonMetaWindowOwner) {
-            background._blurCinnamonWinClones.forEach( (windowClone) => {
+         if (background._cinnaFrostMetaWindowOwner) {
+            background._cinnaFrostWinClones.forEach( (windowClone) => {
                if (settings.windowArtifactMitigation) {
                   connectArtifactMitigation(background, windowClone, windowClone._metaWindow.get_compositor_private());
                } else {
@@ -1578,26 +1507,26 @@ class CloneManager {
    addBackground(background, owner, desktopOnly) {
       let idx = this._backgrounds.indexOf(background);
       if (idx !== -1) {
-         debugMsg( `Not adding existing background "${background._blurCinnamonName}"` );
+         debugMsg( `Not adding existing background "${background._cinnaFrostName}"` );
          return;
       }
-      if (background._blurCinnamonWinClones)
-         debugMsg( `Already has clones... length ${background._blurCinnamonWinClones.length}` );
-      debugMsg( `Adding background "${background}", children ${background._blurCinnamonGroup.get_n_children()}` );
-      background._blurCinnamonWinClones = [];
+      if (background._cinnaFrostWinClones)
+         debugMsg( `Already has clones... length ${background._cinnaFrostWinClones.length}` );
+      debugMsg( `Adding background "${background}", children ${background._cinnaFrostGroup.get_n_children()}` );
+      background._cinnaFrostWinClones = [];
       this._backgrounds.push(background);
       if (owner !== global.desklet_container && (!owner || owner.get_window_type() !== Meta.WindowType.DESKTOP)) {
          let deskletClone = new Clutter.Clone({source : Main.deskletContainer.actor});
-         background._blurCinnamonGroup.insert_child_below(deskletClone, background._blurCinnamonDimmer);
-         background._blurCinnamonDeskletClone = deskletClone;
+         background._cinnaFrostGroup.insert_child_below(deskletClone, background._cinnaFrostDimmer);
+         background._cinnaFrostDeskletClone = deskletClone;
       }
       if (owner instanceof Meta.Window) {
-         background._blurCinnamonMetaWindowOwner = owner;
+         background._cinnaFrostMetaWindowOwner = owner;
       } else {
-         background._blurCinnamonMetaWindowOwner = null;
+         background._cinnaFrostMetaWindowOwner = null;
       }
-      background._blurCinnamonDesktopOnly = desktopOnly;
-      cloneWindowsForBackgroundNow(background, background._blurCinnamonDesktopOnly);
+      background._cinnaFrostDesktopOnly = desktopOnly;
+      cloneWindowsForBackgroundNow(background, background._cinnaFrostDesktopOnly);
       this._signalManager.connect(background, "notify::mapped", () => this._onBackgroundMapped(background));
       debugMsg( `Added a Dynamic background, currently have ${this._backgrounds.length} backgrounds, current clone count: ${cloneCount}` );
    }
@@ -1609,21 +1538,21 @@ class CloneManager {
       }
       this._signalManager.disconnect( "notify::mapped", background );
       cancelWindowCloneUpdate(background);
-      if (background._blurCinnamonRecloneId) {
-         Mainloop.source_remove(background._blurCinnamonRecloneId);
-         background._blurCinnamonRecloneId = 0;
+      if (background._cinnaFrostRecloneId) {
+         Mainloop.source_remove(background._cinnaFrostRecloneId);
+         background._cinnaFrostRecloneId = 0;
       }
       destroyAllWindowsClones(background);
-      delete background._blurCinnamonWinClones;
-      if (background._blurCinnamonDeskletClone) {
-         background._blurCinnamonGroup.remove_child(background._blurCinnamonDeskletClone);
-         background._blurCinnamonDeskletClone.destroy();
-         delete background._blurCinnamonDeskletClone;
+      delete background._cinnaFrostWinClones;
+      if (background._cinnaFrostDeskletClone) {
+         background._cinnaFrostGroup.remove_child(background._cinnaFrostDeskletClone);
+         background._cinnaFrostDeskletClone.destroy();
+         delete background._cinnaFrostDeskletClone;
       }
-      delete background._blurCinnamonMetaWindowOwner;
-      delete background._blurCinnamonDesktopOnly;
+      delete background._cinnaFrostMetaWindowOwner;
+      delete background._cinnaFrostDesktopOnly;
       this._backgrounds.splice(idx, 1);
-      debugMsg( `Removed background for "${background}"/"${background._blurCinnamonName}", group children = ${background._blurCinnamonGroup.get_n_children()}` );
+      debugMsg( `Removed background for "${background}"/"${background._cinnaFrostName}", group children = ${background._cinnaFrostGroup.get_n_children()}` );
       debugMsg( `Removed a Dynamic background, currently have ${this._backgrounds.length} backgrounds, current clone count: ${cloneCount}` );
    }
 
@@ -1633,12 +1562,12 @@ class CloneManager {
        let idx = this._backgrounds.indexOf(background);
        if (idx === -1)
            return;
-       if (clearFirst && background._blurCinnamonWinClones) {
+       if (clearFirst && background._cinnaFrostWinClones) {
            destroyAllWindowsClones(background);
        }
        cloneWindowsForBackground(
            background,
-           background._blurCinnamonDesktopOnly
+           background._cinnaFrostDesktopOnly
        );
    }
 
@@ -1652,11 +1581,11 @@ class CloneManager {
       // Hide the desklet container from all backgrounds to avoid an endless loop while painting
       // The desklets are not under any backgrounds anymore since it's been raised to the top
       this._backgrounds.forEach( (background) => {
-         if (background._blurCinnamonDeskletClone) {
-            background._blurCinnamonDeskletClone.hide();
+         if (background._cinnaFrostDeskletClone) {
+            background._cinnaFrostDeskletClone.hide();
          }
       });
-      background._blurCinnamonDesktopOnly = false;
+      background._cinnaFrostDesktopOnly = false;
       cloneWindowsForBackgroundNow(background, false);
    }
 
@@ -1664,17 +1593,17 @@ class CloneManager {
       debugMsg( "Lowering desklet background" );
       // Show the desklet containter for all backgrounds since the desklets are now lowered again
       this._backgrounds.forEach( (background) => {
-         if (background._blurCinnamonDeskletClone) {
-            background._blurCinnamonDeskletClone.show();
+         if (background._cinnaFrostDeskletClone) {
+            background._cinnaFrostDeskletClone.show();
          }
       });
-      background._blurCinnamonDesktopOnly = true;
+      background._cinnaFrostDesktopOnly = true;
       // We need to immediately remove clones of window for the desklet background to avoid SOF during painting
-      cloneWindowsForBackgroundNow(background, background._blurCinnamonDesktopOnly);
+      cloneWindowsForBackgroundNow(background, background._cinnaFrostDesktopOnly);
    }
 
    _onBackgroundMapped(background) {
-      let owner = background._blurCinnamonMetaWindowOwner;
+      let owner = background._cinnaFrostMetaWindowOwner;
       if (owner) {
          let compositor = owner.get_compositor_private();
          if (compositor && !compositor.visible) {
@@ -1683,14 +1612,14 @@ class CloneManager {
             return;
          }
       }
-      debugMsg( `Background ${(background.mapped)?"mapped":"unmapped"} for ${background._blurCinnamonName}` );
+      debugMsg( `Background ${(background.mapped)?"mapped":"unmapped"} for ${background._cinnaFrostName}` );
       if (background.mapped === true) {
-         cloneWindowsForBackgroundNow(background, background._blurCinnamonDesktopOnly);
+         cloneWindowsForBackgroundNow(background, background._cinnaFrostDesktopOnly);
       } else {
          // While Desktop Cube is shown, desklet backgrounds are unmapped (the window group is hidden)
          // but drawn on every cube face through clones (see BlurDesklets.createDeskletBlur()), so
          // keep their desktop window clones. They are brought up to date when they map again.
-         if (background._blurCinnamonName === "Desklet" && getCubeNotifier().active)
+         if (background._cinnaFrostName === "Desklet" && getCubeNotifier().active)
             return;
          // An unmapped background can still be visible when a clone is shows (i.e Alt-Tab)
          destroyAllWindowsClones(background);
@@ -1703,8 +1632,8 @@ class CloneManager {
       windows.forEach( (window) => {
          let metaWindow = window.get_meta_window();
          let compositor = metaWindow.get_compositor_private();
-         if (!metaWindow._blurCinnamonVisibleEventId)
-            metaWindow._blurCinnamonVisibleEventId = compositor.connect("notify::visible", () => this._visibilityChanged(metaWindow) );
+         if (!metaWindow._cinnaFrostVisibleEventId)
+            metaWindow._cinnaFrostVisibleEventId = compositor.connect("notify::visible", () => this._visibilityChanged(metaWindow) );
          if (compositor.visible && metaWindow.get_window_type() !== Meta.WindowType.DESKTOP)
          {
             this._connectGeometryListeners(metaWindow, compositor);
@@ -1722,9 +1651,9 @@ class CloneManager {
       }else {
          debugMsg( `Window "${metaWindow.get_title()}" is NOT visible!` );
          this._onWindowDisappeared(metaWindow);
-         if (compositor && compositor._blurCinnamonDataWindow) {
+         if (compositor && compositor._cinnaFrostDataWindow) {
             debugMsg( "Application window has been made invisible" );
-            destroyAllWindowsClones(compositor._blurCinnamonDataWindow.background);
+            destroyAllWindowsClones(compositor._cinnaFrostDataWindow.background);
          }
       }
    }
@@ -1734,24 +1663,24 @@ class CloneManager {
       if (!compositor)
          return;
       this._connectGeometryListeners(metaWindow, compositor);
-      if (!metaWindow._blurCinnamonVisibleEventId) {
-         metaWindow._blurCinnamonVisibleEventId = compositor.connect("notify::visible", () => this._visibilityChanged(metaWindow) );
+      if (!metaWindow._cinnaFrostVisibleEventId) {
+         metaWindow._cinnaFrostVisibleEventId = compositor.connect("notify::visible", () => this._visibilityChanged(metaWindow) );
       }
 
       debugMsg( `Checking if clones are needed for appeared window: "${metaWindow.get_title()}"` );
       this._backgrounds.forEach( (background) => {
-         if (background._blurCinnamonName === "OsdWindow") {
-            cloneWindowsForBackground(background, background._blurCinnamonDesktopOnly);
+         if (background._cinnaFrostName === "OsdWindow") {
+            cloneWindowsForBackground(background, background._cinnaFrostDesktopOnly);
             return;
          }
-         if (!background._blurCinnamonMetaWindowOwner || metaWindow.get_window_type() === Meta.WindowType.DESKTOP || isAbove(background._blurCinnamonMetaWindowOwner, metaWindow)) {
+         if (!background._cinnaFrostMetaWindowOwner || metaWindow.get_window_type() === Meta.WindowType.DESKTOP || isAbove(background._cinnaFrostMetaWindowOwner, metaWindow)) {
             let [blurX, blurY, blurWidth, blurHeight] = getBackgroundClip(background);
             let blurX2 = blurX + blurWidth;
             let blurY2 = blurY + blurHeight;
             const rect = getWindowCloneRect(metaWindow, background);
             if (rect && rectOverlap(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height, blurX, blurY, blurX2, blurY2))
             {
-               createWindowClone(metaWindow, background, background._blurCinnamonDesktopOnly)
+               createWindowClone(metaWindow, background, background._cinnaFrostDesktopOnly)
             }
          }
       });
@@ -1762,11 +1691,11 @@ class CloneManager {
       this._disconnectGeometryListeners(metaWindow, compositor);
       // Remove windowClones for this window from each background
       this._backgrounds.forEach( (background) => {
-         if (background._blurCinnamonName === "OsdWindow") {
-            cloneWindowsForBackground(background, background._blurCinnamonDesktopOnly);
+         if (background._cinnaFrostName === "OsdWindow") {
+            cloneWindowsForBackground(background, background._cinnaFrostDesktopOnly);
             return;
          }
-         if (background._blurCinnamonWinClones) {
+         if (background._cinnaFrostWinClones) {
             destroyClones(background, (clone) => clone._metaWindow === metaWindow);
          }
       });
@@ -1777,27 +1706,27 @@ class CloneManager {
       if (!window || window.get_window_type() === Meta.WindowType.DESKTOP)
          return;
       this._backgrounds.forEach( (background) => {
-         if (background._blurCinnamonName === "OsdWindow") {
-            cloneWindowsForBackground(background, background._blurCinnamonDesktopOnly);
+         if (background._cinnaFrostName === "OsdWindow") {
+            cloneWindowsForBackground(background, background._cinnaFrostDesktopOnly);
             return;
          }
-         if (background._blurCinnamonMetaWindowOwner === window) {
+         if (background._cinnaFrostMetaWindowOwner === window) {
             // This background is for the new focused window, we might need to create any number of clones for this background
             debugMsg( "Cloning windows because a blurred window has received the focus" );
-            cloneWindowsForBackground(background, background._blurCinnamonDesktopOnly, true);
+            cloneWindowsForBackground(background, background._cinnaFrostDesktopOnly, true);
          } else {
-            if (background._blurCinnamonWinClones) {
-               let dimmer = background._blurCinnamonDimmer;
-               let group = background._blurCinnamonGroup;
+            if (background._cinnaFrostWinClones) {
+               let dimmer = background._cinnaFrostDimmer;
+               let group = background._cinnaFrostGroup;
                // We are going backwards through the clones since destroyWindowClone mutates the array
-               for (let idx=background._blurCinnamonWinClones.length-1 ; idx >=0  ; idx-- ) {
-                  let windowClone = background._blurCinnamonWinClones[idx];
+               for (let idx=background._cinnaFrostWinClones.length-1 ; idx >=0  ; idx-- ) {
+                  let windowClone = background._cinnaFrostWinClones[idx];
                   if (windowClone._metaWindow === window) {
-                     if (background._blurCinnamonMetaWindowOwner) {
+                     if (background._cinnaFrostMetaWindowOwner) {
                         // This background is for an application window. The focused window is usually raised above it now,
                         // but not above a keep-above owner, so recheck the stacking order instead of deleting the clone
                         debugMsg( "Rechecking window background clones because the clone's window has the focus now" );
-                        cloneWindowsForBackground(background, background._blurCinnamonDesktopOnly, true);
+                        cloneWindowsForBackground(background, background._cinnaFrostDesktopOnly, true);
                      } else {
                         // This background is for a non-window element (i.e panel, notification, tooltip etc), so this clone now needs to be on top of all other clones
                         debugMsg( "Moving clone to top due to focus change" );
@@ -1818,7 +1747,7 @@ class CloneManager {
       this._updateCurrentWorkspace();
       for (let compositor of global.get_window_actors()) {
          let metaWindow = compositor.get_meta_window();
-         if (metaWindow._blurCinnamonAllocEventID)
+         if (metaWindow._cinnaFrostAllocEventID)
             this._queueAllocationChanged(metaWindow);
       }
    }
@@ -1834,7 +1763,7 @@ class CloneManager {
        // Recompose visible actors before painting, including both sides of
        // a workspace animation. Logical workspace membership is not visibility.
        this._backgrounds.forEach(background => {
-           if (background._blurCinnamonName === "OsdWindow") {
+           if (background._cinnaFrostName === "OsdWindow") {
                this.refreshBackground(background);
            }
        });
@@ -1852,27 +1781,27 @@ class CloneManager {
    // clones are updated in that same frame instead of trailing by one; notify::allocation still covers
    // actor-only changes (animations etc.).
    _connectGeometryListeners(metaWindow, compositor) {
-      if (metaWindow._blurCinnamonAllocEventID)
+      if (metaWindow._cinnaFrostAllocEventID)
          return;
-      metaWindow._blurCinnamonAllocEventID = compositor.connect("notify::allocation", () => this._queueAllocationChanged(metaWindow) );
-      metaWindow._blurCinnamonPosEventID = metaWindow.connect("position-changed", (self) => this._queueAllocationChanged(self) );
-      metaWindow._blurCinnamonSizeEventID = metaWindow.connect("size-changed", (self) => this._queueAllocationChanged(self) );
+      metaWindow._cinnaFrostAllocEventID = compositor.connect("notify::allocation", () => this._queueAllocationChanged(metaWindow) );
+      metaWindow._cinnaFrostPosEventID = metaWindow.connect("position-changed", (self) => this._queueAllocationChanged(self) );
+      metaWindow._cinnaFrostSizeEventID = metaWindow.connect("size-changed", (self) => this._queueAllocationChanged(self) );
    }
 
    _disconnectGeometryListeners(metaWindow, compositor) {
-      if (metaWindow._blurCinnamonAllocLaterId) {
-         Meta.later_remove(metaWindow._blurCinnamonAllocLaterId);
-         delete metaWindow._blurCinnamonAllocLaterId;
+      if (metaWindow._cinnaFrostAllocLaterId) {
+         Meta.later_remove(metaWindow._cinnaFrostAllocLaterId);
+         delete metaWindow._cinnaFrostAllocLaterId;
       }
-      if (!metaWindow._blurCinnamonAllocEventID)
+      if (!metaWindow._cinnaFrostAllocEventID)
          return;
       if (compositor)
-         compositor.disconnect(metaWindow._blurCinnamonAllocEventID);
-      metaWindow.disconnect(metaWindow._blurCinnamonPosEventID);
-      metaWindow.disconnect(metaWindow._blurCinnamonSizeEventID);
-      delete metaWindow._blurCinnamonAllocEventID;
-      delete metaWindow._blurCinnamonPosEventID;
-      delete metaWindow._blurCinnamonSizeEventID;
+         compositor.disconnect(metaWindow._cinnaFrostAllocEventID);
+      metaWindow.disconnect(metaWindow._cinnaFrostPosEventID);
+      metaWindow.disconnect(metaWindow._cinnaFrostSizeEventID);
+      delete metaWindow._cinnaFrostAllocEventID;
+      delete metaWindow._cinnaFrostPosEventID;
+      delete metaWindow._cinnaFrostSizeEventID;
    }
 
    // At most one _allocationChanged() per window per frame.
@@ -1881,12 +1810,12 @@ class CloneManager {
    // this is queued when one may begin (see WINDOW_EFFECT_SIGNALS), and once queued it runs on every
    // frame of such a transition.
    _queueAllocationChanged(metaWindow) {
-      if (metaWindow._blurCinnamonAllocLaterId)
+      if (metaWindow._cinnaFrostAllocLaterId)
          return;
-      metaWindow._blurCinnamonAllocLaterId = Meta.later_add(Meta.LaterType.BEFORE_REDRAW, () => {
-         delete metaWindow._blurCinnamonAllocLaterId;
+      metaWindow._cinnaFrostAllocLaterId = Meta.later_add(Meta.LaterType.BEFORE_REDRAW, () => {
+         delete metaWindow._cinnaFrostAllocLaterId;
          let compositor = metaWindow.get_compositor_private();
-         if (metaWindow._blurCinnamonAllocEventID && compositor) {
+         if (metaWindow._cinnaFrostAllocEventID && compositor) {
             this._allocationChanged(metaWindow);
             if (compositor.get_transition("x") || compositor.get_transition("y"))
                this._queueAllocationChanged(metaWindow);
@@ -1897,13 +1826,13 @@ class CloneManager {
 
    _allocationChanged(metaWindow) {
       this._backgrounds.forEach( (background) => {
-         if (background._blurCinnamonName === "OsdWindow") {
-            cloneWindowsForBackground(background, background._blurCinnamonDesktopOnly);
+         if (background._cinnaFrostName === "OsdWindow") {
+            cloneWindowsForBackground(background, background._cinnaFrostDesktopOnly);
             return;
          }
          // A closing window has left the stacking order, so the other windows of its layer would count
          // as above it and lose their clones: the blur keeps the clones it has until the window is gone
-         let owner = background._blurCinnamonMetaWindowOwner;
+         let owner = background._cinnaFrostMetaWindowOwner;
          if (owner && !owner.get_compositor_private())
             return;
          const rect = getWindowCloneRect(metaWindow, background);
@@ -1912,13 +1841,13 @@ class CloneManager {
          let blurY2 = blurY + blurHeight;
          let overlap = rect && rectOverlap(rect.x, rect.y, rect.x+rect.width, rect.y+rect.height, blurX, blurY, blurX+blurWidth, blurY+blurHeight);
          // Runs on every frame of any window move: skip the stacking check (a native sort) when there's nothing to do
-         if (!overlap && !background._blurCinnamonWinClones.some( (clone) => clone._metaWindow === metaWindow ))
+         if (!overlap && !background._cinnaFrostWinClones.some( (clone) => clone._metaWindow === metaWindow ))
             return;
-         let underOwner = (!background._blurCinnamonMetaWindowOwner || metaWindow.get_window_type() === Meta.WindowType.DESKTOP || isAbove(background._blurCinnamonMetaWindowOwner, metaWindow));
+         let underOwner = (!background._cinnaFrostMetaWindowOwner || metaWindow.get_window_type() === Meta.WindowType.DESKTOP || isAbove(background._cinnaFrostMetaWindowOwner, metaWindow));
          let found = false;
          // We are going backwards through the clones since destroyWindowClone mutates the array
-         for (let idx=background._blurCinnamonWinClones.length-1 ; idx >= 0 ; idx-- ) {
-            let windowClone = background._blurCinnamonWinClones[idx];
+         for (let idx=background._cinnaFrostWinClones.length-1 ; idx >= 0 ; idx-- ) {
+            let windowClone = background._cinnaFrostWinClones[idx];
             if (windowClone._metaWindow === metaWindow) {
                found = true;
                if (!overlap || !underOwner) {
@@ -1932,7 +1861,7 @@ class CloneManager {
          }
          if (!found && overlap && underOwner) {
             debugMsg( `Adding clone on allocation event` );
-            createWindowClone(metaWindow, background, background._blurCinnamonDesktopOnly);
+            createWindowClone(metaWindow, background, background._cinnaFrostDesktopOnly);
          }
       });
    }
@@ -1946,9 +1875,9 @@ class CloneManager {
       windows.forEach( (window) => {
          let metaWindow = window.get_meta_window();
          this._disconnectGeometryListeners(metaWindow, metaWindow.get_compositor_private());
-         if (metaWindow._blurCinnamonVisibleEventId) {
-            metaWindow.get_compositor_private().disconnect(metaWindow._blurCinnamonVisibleEventId);
-            delete metaWindow._blurCinnamonVisibleEventId;
+         if (metaWindow._cinnaFrostVisibleEventId) {
+            metaWindow.get_compositor_private().disconnect(metaWindow._cinnaFrostVisibleEventId);
+            delete metaWindow._cinnaFrostVisibleEventId;
          }
       });
    }
@@ -1962,7 +1891,7 @@ class CloneManager {
 // root window: csd-background draws the wallpaper into its own DESKTOP-type window instead
 // (wm_class "Csd-background", bottom of the stack, with Nemo-desktop's icon window just above it).
 // So on Wayland every non-Transparent background gets a Clutter.Clone of that window at the bottom
-// of its _blurCinnamonGroup, standing in for the X11BackgroundActor. Only csd-background is cloned,
+// of its _cinnaFrostGroup, standing in for the X11BackgroundActor. Only csd-background is cloned,
 // not every DESKTOP window, so desktop icons don't show through a static blur (same as on X11).
 //
 // Cinnamon 6.8+ replaced csd-background with cinnamon-background-daemon, which on Wayland draws the
@@ -1988,7 +1917,7 @@ function isWallpaperWindow(metaWindow) {
 
 // True when background carries WallpaperTracker clones (Wayland, non-Transparent)
 function hasStaticWallpaper(background) {
-   return !!background._blurCinnamonWallpaperClones;
+   return !!background._cinnaFrostWallpaperClones;
 }
 
 // True when Muffin can create the wallpaper actors itself (Cinnamon 6.8+, layer-shell wallpaper)
@@ -2044,8 +1973,8 @@ class WallpaperTracker {
    addBackground(background) {
       if (this._backgrounds.indexOf(background) !== -1)
          return;
-      background._blurCinnamonWallpaperClones = [];
-      background._blurCinnamonWallpaperDestroyId = background.connect("destroy", (self) => removeStaticWallpaper(self));
+      background._cinnaFrostWallpaperClones = [];
+      background._cinnaFrostWallpaperDestroyId = background.connect("destroy", (self) => removeStaticWallpaper(self));
       this._backgrounds.push(background);
       if (this._useLayerShell) {
          this._addMonitorBackgrounds(background);
@@ -2055,9 +1984,9 @@ class WallpaperTracker {
          this._windows.forEach( (metaWindow) => this._addClone(background, metaWindow) );
       }
       // If this background was already dynamic, drop CloneManager's own csd-background clone
-      if (background._blurCinnamonWinClones)
+      if (background._cinnaFrostWinClones)
          destroyClones(background, (clone) => isWallpaperWindow(clone._metaWindow));
-      debugMsg( `Added wallpaper clone(s) to background "${background._blurCinnamonName}", ${this._backgrounds.length} wallpaper backgrounds` );
+      debugMsg( `Added wallpaper clone(s) to background "${background._cinnaFrostName}", ${this._backgrounds.length} wallpaper backgrounds` );
    }
 
    removeBackground(background) {
@@ -2065,10 +1994,10 @@ class WallpaperTracker {
       if (idx === -1)
          return;
       this._backgrounds.splice(idx, 1);
-      background._blurCinnamonWallpaperClones.forEach( (clone) => this._destroyClone(clone) );
-      delete background._blurCinnamonWallpaperClones;
-      background.disconnect(background._blurCinnamonWallpaperDestroyId);
-      delete background._blurCinnamonWallpaperDestroyId;
+      background._cinnaFrostWallpaperClones.forEach( (clone) => this._destroyClone(clone) );
+      delete background._cinnaFrostWallpaperClones;
+      background.disconnect(background._cinnaFrostWallpaperDestroyId);
+      delete background._cinnaFrostWallpaperDestroyId;
    }
 
    _scanWindows() {
@@ -2083,9 +2012,9 @@ class WallpaperTracker {
       if (!compositor)
          return;
       this._windows.push(metaWindow);
-      metaWindow._blurCinnamonWallpaperPosId = metaWindow.connect("position-changed", (self) => this._syncClonePosition(self));
-      metaWindow._blurCinnamonWallpaperSizeId = metaWindow.connect("size-changed", (self) => this._syncClonePosition(self));
-      compositor._blurCinnamonWallpaperDestroyId = compositor.connect("destroy", (self) => this._onWindowActorDestroyed(self));
+      metaWindow._cinnaFrostWallpaperPosId = metaWindow.connect("position-changed", (self) => this._syncClonePosition(self));
+      metaWindow._cinnaFrostWallpaperSizeId = metaWindow.connect("size-changed", (self) => this._syncClonePosition(self));
+      compositor._cinnaFrostWallpaperDestroyId = compositor.connect("destroy", (self) => this._onWindowActorDestroyed(self));
       this._backgrounds.forEach( (background) => this._addClone(background, metaWindow) );
       debugMsg( `Tracking wallpaper window "${metaWindow.get_wm_class()}"/${metaWindow.get_id()}` );
    }
@@ -2102,19 +2031,19 @@ class WallpaperTracker {
       if (idx === -1)
          return;
       this._windows.splice(idx, 1);
-      if (metaWindow._blurCinnamonWallpaperPosId) {
-         metaWindow.disconnect(metaWindow._blurCinnamonWallpaperPosId);
-         metaWindow.disconnect(metaWindow._blurCinnamonWallpaperSizeId);
-         delete metaWindow._blurCinnamonWallpaperPosId;
-         delete metaWindow._blurCinnamonWallpaperSizeId;
+      if (metaWindow._cinnaFrostWallpaperPosId) {
+         metaWindow.disconnect(metaWindow._cinnaFrostWallpaperPosId);
+         metaWindow.disconnect(metaWindow._cinnaFrostWallpaperSizeId);
+         delete metaWindow._cinnaFrostWallpaperPosId;
+         delete metaWindow._cinnaFrostWallpaperSizeId;
       }
       let compositor = metaWindow.get_compositor_private();
-      if (compositor && compositor._blurCinnamonWallpaperDestroyId) {
-         compositor.disconnect(compositor._blurCinnamonWallpaperDestroyId);
-         delete compositor._blurCinnamonWallpaperDestroyId;
+      if (compositor && compositor._cinnaFrostWallpaperDestroyId) {
+         compositor.disconnect(compositor._cinnaFrostWallpaperDestroyId);
+         delete compositor._cinnaFrostWallpaperDestroyId;
       }
       this._backgrounds.forEach( (background) => {
-         let clones = background._blurCinnamonWallpaperClones;
+         let clones = background._cinnaFrostWallpaperClones;
          for (let i = clones.length-1 ; i >= 0 ; i--) {
             if (clones[i]._metaWindow === metaWindow) {
                this._destroyClone(clones[i]);
@@ -2126,7 +2055,7 @@ class WallpaperTracker {
 
    _addClone(background, metaWindow) {
       let compositor = metaWindow.get_compositor_private();
-      if (!compositor || !background._blurCinnamonGroup)
+      if (!compositor || !background._cinnaFrostGroup)
          return;
       // Backgrounds sit at the stage origin, so the window's buffer rect is the clone's position
       // in the group - same convention as createWindowClone().
@@ -2139,14 +2068,14 @@ class WallpaperTracker {
       let clone = new Clutter.Clone({source: compositor, reactive: false, x: rect.x, y: rect.y});
       clone._metaWindow = metaWindow;
       // Bottom of the group: below any dynamic window clones, the desklet clone and the dimmer
-      background._blurCinnamonGroup.insert_child_at_index(clone, 0);
-      background._blurCinnamonWallpaperClones.push(clone);
+      background._cinnaFrostGroup.insert_child_at_index(clone, 0);
+      background._cinnaFrostWallpaperClones.push(clone);
    }
 
    // Cinnamon 6.8+: one container per background holding a wallpaper actor for each monitor, placed
    // at the monitor's stage position (backgrounds sit at the stage origin, as for _addClone()).
    _addMonitorBackgrounds(background) {
-      if (!background._blurCinnamonGroup)
+      if (!background._cinnaFrostGroup)
          return;
       let container = new Clutter.Actor({reactive: false});
       let monitors = Main.layoutManager.monitors;
@@ -2159,14 +2088,14 @@ class WallpaperTracker {
          container.add_child(actor);
       }
       // Bottom of the group: below any dynamic window clones, the desklet clone and the dimmer
-      background._blurCinnamonGroup.insert_child_at_index(container, 0);
-      background._blurCinnamonWallpaperClones.push(container);
+      background._cinnaFrostGroup.insert_child_at_index(container, 0);
+      background._cinnaFrostWallpaperClones.push(container);
    }
 
    _rebuildMonitorBackgrounds() {
       this._backgrounds.forEach( (background) => {
-         background._blurCinnamonWallpaperClones.forEach( (clone) => this._destroyClone(clone) );
-         background._blurCinnamonWallpaperClones = [];
+         background._cinnaFrostWallpaperClones.forEach( (clone) => this._destroyClone(clone) );
+         background._cinnaFrostWallpaperClones = [];
          this._addMonitorBackgrounds(background);
       });
    }
@@ -2181,7 +2110,7 @@ class WallpaperTracker {
    _syncClonePosition(metaWindow) {
       let rect = metaWindow.get_buffer_rect();
       this._backgrounds.forEach( (background) => {
-         background._blurCinnamonWallpaperClones.forEach( (clone) => {
+         background._cinnaFrostWallpaperClones.forEach( (clone) => {
             if (clone._metaWindow === metaWindow)
                clone.set_position(rect.x, rect.y);
          });
@@ -2227,10 +2156,10 @@ function untrackScreenSize(background) {
 // argument so the handler holds no JS reference to background (see _createBackgroundAndEffects).
 function connectDimmerResize(background) {
    background.connect("notify::size", (self) => {
-      if (self._blurCinnamonGroup)
-         self._blurCinnamonGroup.set_size(self.width, self.height);
-      if (self._blurCinnamonDimmer)
-         self._blurCinnamonDimmer.set_size(self.width, self.height);
+      if (self._cinnaFrostGroup)
+         self._cinnaFrostGroup.set_size(self.width, self.height);
+      if (self._cinnaFrostDimmer)
+         self._cinnaFrostDimmer.set_size(self.width, self.height);
    });
 }
 
@@ -2249,7 +2178,7 @@ class ScreenSizeTracker {
       if (this._backgrounds.indexOf(background) !== -1)
          return;
       this._backgrounds.push(background);
-      background._blurCinnamonScreenSizeDestroyId = background.connect("destroy", (self) => untrackScreenSize(self));
+      background._cinnaFrostScreenSizeDestroyId = background.connect("destroy", (self) => untrackScreenSize(self));
       background.set_size(global.screen_width, global.screen_height);
    }
 
@@ -2258,8 +2187,8 @@ class ScreenSizeTracker {
       if (idx === -1)
          return;
       this._backgrounds.splice(idx, 1);
-      background.disconnect(background._blurCinnamonScreenSizeDestroyId);
-      delete background._blurCinnamonScreenSizeDestroyId;
+      background.disconnect(background._cinnaFrostScreenSizeDestroyId);
+      delete background._cinnaFrostScreenSizeDestroyId;
    }
 
    _monitorsChanged() {
@@ -2290,7 +2219,6 @@ class BlurBase {
       [ BlurBase.cornerEffectCache, BlurBase.gaussianEffectCache, BlurBase.liquidGlassEffectCache,
         BlurBase.monteCarloEffectCache, BlurBase.dualKawaseEffectCache ].forEach( (pool) => EffectPool.drainPool(pool) );
       GaussianBlur.drainPools();
-      Kawase.drainPools();
       DualKawaseBlur.drainPools();
    }
 
@@ -2336,21 +2264,18 @@ class BlurBase {
    }
 
    _aquireLiquidGlassEffect(radius, grain) {
-      const usePyramid = useLiquidGlassKawasePyramid(true);
       if (BlurBase.liquidGlassEffectCache.length > 0) {
          let effect = BlurBase.liquidGlassEffectCache.pop();
-         effect.use_kawase_pyramid = usePyramid;
          applyLiquidGlassSettings(effect, radius);
          effect.grain = grain;
          return(effect);
       } else {
-         return new Refraction.RefractionEffect({...getLiquidGlassParams(radius), grain, use_kawase_pyramid: usePyramid});
+         return(new Refraction.RefractionEffect( {...getLiquidGlassParams(radius), grain: grain} ));
       }
    }
 
    _releaseLiquidGlassEffect(effect) {
-      // Don't let a viewport's glass rect or settle callback follow the effect to its next user
-      effect.on_clip_settled = null;
+      // Don't let a viewport's glass rect follow the effect to its next user
       effect.glass_rect = null;
       EffectPool.releaseToPool(BlurBase.liquidGlassEffectCache, effect);
    }
@@ -2373,9 +2298,7 @@ class BlurBase {
       EffectPool.releaseToPool(BlurBase.monteCarloEffectCache, effect);
    }
 
-   _aquireDualKawaseEffect(radius, grain, hasViewport) {
-      if (dualKawaseKind(hasViewport) === Kawase.PyramidEffect)
-         return new Kawase.PyramidEffect({radius, brightness: 1, grain});
+   _aquireDualKawaseEffect(radius, grain) {
       if (BlurBase.dualKawaseEffectCache.length > 0) {
          let effect = BlurBase.dualKawaseEffectCache.pop();
          effect.radius = radius;
@@ -2480,7 +2403,7 @@ class BlurBase {
    // useViewport: instead of attaching the corner/blur/desaturate effects to background itself,
    // create a small "viewport" actor (an St.Group, clip_to_allocation:true) that shows a
    // Clutter.Clone of background, and attach the effects to *that* instead - background is left
-   // with no effects of its own. background._blurCinnamonViewport is set to the viewport (or left
+   // with no effects of its own. background._cinnaFrostViewport is set to the viewport (or left
    // undefined/null when useViewport is false), for the caller to pick up.
    //
    // customParent, when given, is a function(background, viewport) that the caller uses to parent
@@ -2507,18 +2430,17 @@ class BlurBase {
       } else if (blurType === BlurType.MonteCarlo || blurType === BlurType.DynamicMC) {
          blurEffect = this._aquireMonteCarloEffect(radius, grain);
       } else if (blurType === BlurType.DualKawase || blurType === BlurType.DynamicDK) {
-         blurEffect = this._aquireDualKawaseEffect(radius, grain, useViewport);
+         blurEffect = this._aquireDualKawaseEffect(radius, grain);
       } else if (isLiquidGlassBlurType(blurType)) {
          blurEffect = this._aquireLiquidGlassEffect(radius, grain);
       }
       if (saturation < 100)
          desatEffect = this._aquireDesaturateEffect( (100-saturation)/100 );
-      // A wrapped viewport normally needs a corner effect, even with no rounding (radius 0), so it cuts
-      // the blur's sampling margin away again. Liquid Glass already clips its own rounded shape (including
-      // instantaneous resize masking), so skipping CornerEffect avoids a redundant full-viewport FBO pass
-      // and prevents GLSLEffect double-alpha darkening on anti-aliased edges.
-      const isLiquidGlassViewport = useViewport && isLiquidGlassBlurType(blurType);
-      if (!isLiquidGlassViewport && (cornerRadius > 0 || useViewport))
+      // A wrapped viewport always needs a corner effect, even with no rounding (radius 0): the viewport is
+      // sized to the *expanded* rect (visible rect + the blur's sampling margin - see _applyBackgroundClip)
+      // and its corner effect's clip is what cuts that margin away again. Without one, the viewport would
+      // paint its blurred and tinted content over the whole margin, outside the visible bounds.
+      if (cornerRadius>0 || useViewport)
          cornerEffect = this._aquireCornerEffect(Math.max(0, cornerRadius), top, bottom);
 
       // Create the background actor where the effects will be applied
@@ -2556,8 +2478,8 @@ class BlurBase {
          dimmer.set_width(self.width);
          dimmer.set_height(self.height);
       });
-      background._blurCinnamonDimmer = dimmer;
-      background._blurCinnamonGroup = group;
+      background._cinnaFrostDimmer = dimmer;
+      background._cinnaFrostGroup = group;
 
       // Wayland has no X11BackgroundActor, so clone csd-background's wallpaper window instead
       if (Meta.is_wayland_compositor() && blurType !== BlurType.Transparent)
@@ -2566,13 +2488,10 @@ class BlurBase {
       let effectTarget = background;
       if (useViewport) {
          viewport = new St.Group({clip_to_allocation: true});
-         // Wait for the visible rect before preparing pyramid buffers.
-         if (blurEffect instanceof Kawase.PyramidEffect || (useLiquidGlassKawasePyramid(true) && isLiquidGlassBlurType(blurType)))
-            viewport.set_size(0, 0);
          let sceneClone = new Clutter.Clone({source: background, reactive: false});
          viewport.add_child(sceneClone);
-         viewport._blurCinnamonSceneClone = sceneClone;
-         viewport._blurCinnamonDynamic = isDynamicBlurType(blurType);
+         viewport._cinnaFrostSceneClone = sceneClone;
+         viewport._cinnaFrostDynamic = isDynamicBlurType(blurType);
          effectTarget = viewport;
       }
 
@@ -2584,10 +2503,6 @@ class BlurBase {
          if (viewport) parent.add_child(viewport);
       }
       this.parent = parent;
-
-      // Remember the desired corner shape so switching between Liquid Glass (which clips itself)
-      // and other blur types (which need CornerEffect) preserves radius and top/bottom flags.
-      effectTarget._blurCinnamonCorner = { radius: Math.max(0, cornerRadius), top, bottom };
 
       // Attach the effects. The cornerEffect needs to be first or else the blur effect will spill
       // over the corner effect clip bounds. All three always go on the same actor (effectTarget) -
@@ -2613,7 +2528,7 @@ class BlurBase {
 
       background.hide();
       if (viewport) viewport.hide();
-      background._blurCinnamonViewport = viewport;
+      background._cinnaFrostViewport = viewport;
 
       return background;
    }
@@ -2623,29 +2538,17 @@ class BlurBase {
    }
 
    // The Liquid Glass effect draws its own rounded shape (used for the refraction, rim lighting and to
-   // clip its output), so its corner radius and top/bottom flags must match the actor's corner settings.
-   // Does nothing for other blur effects.
+   // clip its output), so its corner radius must match the corner effect of the same actor. It only
+   // has a single radius for all 4 corners, so if just the top or just the bottom corners are rounded
+   // then use 0 and let the corner effect do the rounding. Does nothing for other blur effects.
    _syncLiquidGlassCornerRadius(actor) {
       let blurEffect = this._getBlurEffect(actor);
       if (blurEffect instanceof Refraction.RefractionEffect) {
-         let corner = actor._blurCinnamonCorner;
          let cornerEffect = this._getCornerEffect(actor);
-         if (corner) {
-            blurEffect.corner_radius = corner.radius;
-            blurEffect.corners_top = corner.top;
-            blurEffect.corners_bottom = corner.bottom;
-         } else if (cornerEffect) {
-            blurEffect.corner_radius = cornerEffect.radius;
-            blurEffect.corners_top = cornerEffect.corners_top;
-            blurEffect.corners_bottom = cornerEffect.corners_bottom;
-         } else {
-            blurEffect.corner_radius = 0;
-            blurEffect.corners_top = true;
-            blurEffect.corners_bottom = true;
-         }
+         blurEffect.corner_radius = (cornerEffect && cornerEffect.corners_top && cornerEffect.corners_bottom) ? cornerEffect.radius : 0;
          // A Liquid Glass effect newly added to a viewport picks up the last visible rect
-         if (actor._blurCinnamonGlassRect)
-            blurEffect.glass_rect = actor._blurCinnamonGlassRect;
+         if (actor._cinnaFrostGlassRect)
+            blurEffect.glass_rect = actor._cinnaFrostGlassRect;
       }
    }
 
@@ -2655,7 +2558,7 @@ class BlurBase {
    // side except where getExpandedRect() clamps the margin to the screen edge (e.g. a panel's outer edge).
    // rect is the visible rect in viewport-local coordinates, the same rect the corner effect clips to.
    _setLiquidGlassRect(viewport, rect) {
-      viewport._blurCinnamonGlassRect = rect;
+      viewport._cinnaFrostGlassRect = rect;
       let blurEffect = this._getBlurEffect(viewport);
       if (blurEffect instanceof Refraction.RefractionEffect)
          blurEffect.glass_rect = rect;
@@ -2670,7 +2573,7 @@ class BlurBase {
    }
 
    _getDimmer(background) {
-      return background._blurCinnamonDimmer;
+      return background._cinnaFrostDimmer;
    }
 
    // Updates a background that has no viewport, which only None and Transparent use (see _wantsViewport()), so
@@ -2692,8 +2595,8 @@ class BlurBase {
          else
             removeStaticWallpaper(background);
       } else if (blurType !== BlurType.Transparent && !(background instanceof Meta.X11BackgroundActor)) {
-         let dimmer = background._blurCinnamonDimmer;
-         background._blurCinnamonGroup.remove_child(background._blurCinnamonDimmer);
+         let dimmer = background._cinnaFrostDimmer;
+         background._cinnaFrostGroup.remove_child(background._cinnaFrostDimmer);
          this.parent.remove_child(background);
          if (cornerEffect) { background.remove_effect(cornerEffect); }
          if (desatEffect) { background.remove_effect(desatEffect); }
@@ -2703,16 +2606,16 @@ class BlurBase {
          group.set_size( background.width, background.height);
          group.add_child(dimmer);
          background.add_child(group);
-         background._blurCinnamonGroup = group
-         background._blurCinnamonDimmer = dimmer;
+         background._cinnaFrostGroup = group
+         background._cinnaFrostDimmer = dimmer;
          connectDimmerResize(background);
          if (cornerEffect) { background.add_effect_with_name( CORNER_EFFECT_NAME, cornerEffect ); }
          if (desatEffect) { background.add_effect_with_name( DESAT_EFFECT_NAME, desatEffect ); }
          this.parent.add_child(background);
       }
       if (blurType === BlurType.Transparent && background instanceof Meta.X11BackgroundActor) {
-         let dimmer = background._blurCinnamonDimmer;
-         background._blurCinnamonGroup.remove_child(background._blurCinnamonDimmer);
+         let dimmer = background._cinnaFrostDimmer;
+         background._cinnaFrostGroup.remove_child(background._cinnaFrostDimmer);
          this.parent.remove_child(background);
          if (cornerEffect) { background.remove_effect(cornerEffect); }
          if (desatEffect) { background.remove_effect(desatEffect); }
@@ -2721,13 +2624,13 @@ class BlurBase {
          let stageHeight = global.stage.height;
          background = new Clutter.Actor({width: stageWidth, height: stageHeight});
          // Same group/dimmer layout as _createBackgroundAndEffects, so switching back to None
-         // (which removes the dimmer from _blurCinnamonGroup) works
+         // (which removes the dimmer from _cinnaFrostGroup) works
          let group = new St.Group({clip_to_allocation: true});
          group.set_size(stageWidth, stageHeight);
          group.add_child(dimmer);
          background.add_child(group);
-         background._blurCinnamonGroup = group;
-         background._blurCinnamonDimmer = dimmer;
+         background._cinnaFrostGroup = group;
+         background._cinnaFrostDimmer = dimmer;
          connectDimmerResize(background);
          trackScreenSize(background);
          if (cornerEffect) { background.add_effect_with_name( CORNER_EFFECT_NAME, cornerEffect ); }
@@ -2746,22 +2649,14 @@ class BlurBase {
       }
       // Setup the colorization/dimming
       let dimmerColor = this._getColor( blendColor, opacity );
-      background._blurCinnamonDimmer.set_background_color(dimmerColor);
+      background._cinnaFrostDimmer.set_background_color(dimmerColor);
       return(background);
    }
 
    _updateCornerRadius(background, radius, top=true, bottom=true) {
-      background._blurCinnamonCorner = { radius: Math.max(0, radius), top, bottom };
-      let blurEffect = this._getBlurEffect(background);
-      if (background._blurCinnamonSceneClone && blurEffect instanceof Refraction.RefractionEffect) {
-         this._syncLiquidGlassCornerRadius(background);
-         return;
-      }
       let ce = background.get_effect(CORNER_EFFECT_NAME);
       if (ce) {
          ce.radius = radius;
-         ce.corners_top = top;
-         ce.corners_bottom = bottom;
       } else {
          if (radius>0) {
             // Create the effect
@@ -2769,6 +2664,7 @@ class BlurBase {
             // Remove all the other effects so we can add them back in the correct order (corner effect must be first)
             let desatEffect = this._getDesatEffect(background);
             if (desatEffect) background.remove_effect(desatEffect);
+            let blurEffect = this._getBlurEffect(background);
             if (blurEffect) background.remove_effect(blurEffect);
             background.add_effect_with_name( CORNER_EFFECT_NAME, cornerEffect );
             if (desatEffect) background.add_effect_with_name( DESAT_EFFECT_NAME, desatEffect );
@@ -2787,60 +2683,39 @@ class BlurBase {
    _updateViewportEffects(background, viewport, opacity, blendColor, blurType, radius, saturation, grain) {
       let curEffect = this._getBlurEffect(viewport);
       let effectType = staticBlurType(blurType);
-      const wantsPyramid = (effectType === BlurType.DualKawase && useKawasePyramid(true)) ||
-         (effectType === BlurType.LiquidGlass && useLiquidGlassKawasePyramid(true));
-      if (wantsPyramid && !viewport._blurCinnamonVisibleRect && !viewport._blurCinnamonSamplingRect)
-         viewport.set_size(0, 0);
-
-      const wantsNewBlur =
-         (effectType === BlurType.Simple && !(curEffect instanceof Clutter.BlurEffect)) ||
-         (effectType === BlurType.Gaussian && !(curEffect instanceof GaussianBlur.GaussianBlurEffect)) ||
-         (effectType === BlurType.MonteCarlo && !(curEffect instanceof MonteCarloBlur.MonteCarloBlurEffect)) ||
-         (effectType === BlurType.DualKawase && !(curEffect instanceof dualKawaseKind(true))) ||
-         (effectType === BlurType.LiquidGlass && !(curEffect instanceof Refraction.RefractionEffect));
-      if (wantsNewBlur && curEffect) {
-         viewport.remove_effect(curEffect);
-         this._releaseBlurEffect(curEffect);
-         curEffect = null;
-      }
-
-      // Liquid Glass clips its own rounded shape, so remove any CornerEffect when switching to it
-      // and restore CornerEffect first in the stack when switching back to another blur type.
-      let cornerEffect = this._getCornerEffect(viewport);
-      if (effectType === BlurType.LiquidGlass) {
-         if (cornerEffect) {
-            if (!viewport._blurCinnamonCorner)
-               viewport._blurCinnamonCorner = { radius: cornerEffect.radius, top: cornerEffect.corners_top, bottom: cornerEffect.corners_bottom };
-            viewport.remove_effect(cornerEffect);
-            this._releaseCornerEffect(cornerEffect);
+      if (effectType === BlurType.Simple && !(curEffect instanceof Clutter.BlurEffect)) {
+         if (curEffect) {
+            viewport.remove_effect(curEffect);
+            this._releaseBlurEffect(curEffect);
          }
-      } else if (!cornerEffect) {
-         const saved = viewport._blurCinnamonCorner || { radius: 0, top: true, bottom: true };
-         cornerEffect = this._aquireCornerEffect(saved.radius, saved.top, saved.bottom);
-         const existingDesat = this._getDesatEffect(viewport);
-         if (existingDesat) viewport.remove_effect(existingDesat);
-         if (curEffect) viewport.remove_effect(curEffect);
-         viewport.add_effect_with_name( CORNER_EFFECT_NAME, cornerEffect );
-         if (existingDesat) viewport.add_effect_with_name( DESAT_EFFECT_NAME, existingDesat );
-         if (curEffect) viewport.add_effect_with_name( BLUR_EFFECT_NAME, curEffect );
-         if (viewport._blurCinnamonGlassRect)
-            cornerEffect.set_viewport_clip(viewport._blurCinnamonGlassRect);
-      }
-
-      if (wantsNewBlur) {
-         if (effectType === BlurType.Simple)
-            viewport.add_effect_with_name( BLUR_EFFECT_NAME, this._aquireSimpleBlurEffect() );
-         else if (effectType === BlurType.Gaussian)
-            viewport.add_effect_with_name( BLUR_EFFECT_NAME, this._aquireGaussianEffect(radius, grain) );
-         else if (effectType === BlurType.MonteCarlo)
-            viewport.add_effect_with_name( BLUR_EFFECT_NAME, this._aquireMonteCarloEffect(radius, grain) );
-         else if (effectType === BlurType.DualKawase)
-            viewport.add_effect_with_name( BLUR_EFFECT_NAME, this._aquireDualKawaseEffect(radius, grain, true) );
-         else if (effectType === BlurType.LiquidGlass)
-            viewport.add_effect_with_name( BLUR_EFFECT_NAME, this._aquireLiquidGlassEffect(radius, grain) );
+         viewport.add_effect_with_name( BLUR_EFFECT_NAME, this._aquireSimpleBlurEffect() );
+      } else if (effectType === BlurType.Gaussian && !(curEffect instanceof GaussianBlur.GaussianBlurEffect)) {
+         if (curEffect) {
+            viewport.remove_effect(curEffect);
+            this._releaseBlurEffect(curEffect);
+         }
+         viewport.add_effect_with_name( BLUR_EFFECT_NAME, this._aquireGaussianEffect(radius, grain) );
+      } else if (effectType === BlurType.MonteCarlo && !(curEffect instanceof MonteCarloBlur.MonteCarloBlurEffect)) {
+         if (curEffect) {
+            viewport.remove_effect(curEffect);
+            this._releaseBlurEffect(curEffect);
+         }
+         viewport.add_effect_with_name( BLUR_EFFECT_NAME, this._aquireMonteCarloEffect(radius, grain) );
+      } else if (effectType === BlurType.DualKawase && !(curEffect instanceof DualKawaseBlur.DualFilteringBlurEffect)) {
+         if (curEffect) {
+            viewport.remove_effect(curEffect);
+            this._releaseBlurEffect(curEffect);
+         }
+         viewport.add_effect_with_name( BLUR_EFFECT_NAME, this._aquireDualKawaseEffect(radius, grain) );
+      } else if (effectType === BlurType.LiquidGlass && !(curEffect instanceof Refraction.RefractionEffect)) {
+         if (curEffect) {
+            viewport.remove_effect(curEffect);
+            this._releaseBlurEffect(curEffect);
+         }
+         viewport.add_effect_with_name( BLUR_EFFECT_NAME, this._aquireLiquidGlassEffect(radius, grain) );
       }
       curEffect = this._getBlurEffect(viewport);
-      if ((curEffect instanceof GaussianBlur.GaussianBlurEffect || curEffect instanceof MonteCarloBlur.MonteCarloBlurEffect || curEffect instanceof dualKawaseKind(true)) && curEffect.radius != radius) {
+      if ((curEffect instanceof GaussianBlur.GaussianBlurEffect || curEffect instanceof MonteCarloBlur.MonteCarloBlurEffect || curEffect instanceof DualKawaseBlur.DualFilteringBlurEffect) && curEffect.radius != radius) {
          curEffect.radius = radius;
       }
       if (curEffect instanceof MonteCarloBlur.MonteCarloBlurEffect) {
@@ -2849,10 +2724,9 @@ class BlurBase {
          curEffect.prefer_closer_pixels = settings.montecarloPerferCloserPixels;
       }
       if (curEffect instanceof Refraction.RefractionEffect) {
-         curEffect.use_kawase_pyramid = useLiquidGlassKawasePyramid(true);
          applyLiquidGlassSettings(curEffect, radius);
       }
-      if (curEffect instanceof EffectPool.EffectBase || curEffect instanceof Kawase.PyramidEffect) {
+      if (curEffect instanceof EffectPool.EffectBase) {
          curEffect.grain = grain;
       }
       this._syncLiquidGlassCornerRadius(viewport);
@@ -2863,23 +2737,17 @@ class BlurBase {
       } else if (desatEffect && desatEffect.factor !== (100-saturation)/100) {
          desatEffect.set_factor((100-saturation)/100);
       } else if (!desatEffect && saturation < 100) {
-         // Install desaturation outside the pyramid blur and refraction,
-         // matching the order used when the viewport is first created.
-         const reorder = curEffect instanceof Kawase.PyramidEffect ||
-            curEffect instanceof Refraction.RefractionEffect;
-         if (reorder) viewport.remove_effect(curEffect);
          viewport.add_effect_with_name( DESAT_EFFECT_NAME, this._aquireDesaturateEffect( (100-saturation)/100 ) );
-         if (reorder) viewport.add_effect_with_name(BLUR_EFFECT_NAME, curEffect);
       }
 
       let dimmerColor = this._getColor( blendColor, opacity );
-      background._blurCinnamonDimmer.set_background_color(dimmerColor);
+      background._cinnaFrostDimmer.set_background_color(dimmerColor);
 
       // The blur's sampling reach - and so viewport's margin - depends on the blur type and radius, so
       // re-derive the expanded rect now (consumers of _applyBackgroundClip only; windows do the same
       // from BlurApplications.updateEffects()).
-      if (viewport._blurCinnamonVisibleRect)
-         this._applyBackgroundClip(background, viewport, ...viewport._blurCinnamonVisibleRect);
+      if (viewport._cinnaFrostVisibleRect)
+         this._applyBackgroundClip(background, viewport, ...viewport._cinnaFrostVisibleRect);
    }
 
    // Refreshes corner_radius/top/bottom on whichever actor carries the corner effect for this
@@ -2919,16 +2787,16 @@ class BlurBase {
 
       width = Math.max(0, width);
       height = Math.max(0, height);
-      const previousCloneClip = cloneManager && background._blurCinnamonWinClones ? getBackgroundClip(background) : null;
+      const previousCloneClip = cloneManager && background._cinnaFrostWinClones ? getBackgroundClip(background) : null;
       if (viewport) {
          // Remember the visible rect so the margin can be re-derived if the blur radius/type changes
-         viewport._blurCinnamonVisibleRect = [x, y, width, height];
-         let margin = (width > 0 && height > 0) ? getViewportMargin(viewport, viewport._blurCinnamonVisibleRect) : 0;
+         viewport._cinnaFrostVisibleRect = [x, y, width, height];
+         let margin = (width > 0 && height > 0) ? getViewportMargin(viewport) : 0;
          let [ex, ey, ew, eh] = getExpandedRect(x, y, width, height, margin);
          background.set_clip(ex, ey, ew, eh);
          viewport.set_position(ex, ey);
          viewport.set_size(ew, eh);
-         viewport._blurCinnamonSceneClone.set_position(-ex, -ey);
+         viewport._cinnaFrostSceneClone.set_position(-ex, -ey);
          let cornerEffect = this._getCornerEffect(viewport);
          if (cornerEffect) {
             // Local to the viewport and exactly the visible rect (corner.glsl pads its own mapping by
@@ -2936,13 +2804,6 @@ class BlurBase {
             cornerEffect.set_viewport_clip([x - ex, y - ey, width, height]);
          }
          this._setLiquidGlassRect(viewport, [x-ex, y-ey, width, height]);
-         let blurEffect = this._getBlurEffect(viewport);
-         if (blurEffect instanceof Refraction.RefractionEffect && !blurEffect.on_clip_settled) {
-            blurEffect.on_clip_settled = () => {
-               if (viewport._blurCinnamonVisibleRect && viewport.get_stage() && background.get_stage())
-                  this._applyBackgroundClip(background, viewport, ...viewport._blurCinnamonVisibleRect);
-            };
-         }
       } else {
          background.set_clip(x, y, width, height);
          let backgroundCornerEffect = this._getCornerEffect(background);
@@ -2950,7 +2811,7 @@ class BlurBase {
             backgroundCornerEffect.clip = [x+2, y+2, Math.max(0, width-3), Math.max(0, height-3)];
          }
       }
-      if (cloneManager && background._blurCinnamonWinClones) {
+      if (cloneManager && background._cinnaFrostWinClones) {
          // Window selection depends on the effective sampling rect, including the blur margin.
          // Geometry and masks still update above even when the required window region is unchanged.
          const cloneClip = getBackgroundClip(background);
@@ -2962,10 +2823,7 @@ class BlurBase {
    _needsBackgroundRebuild(background, blurType, wantsViewport) {
       const changesBackgroundKind = !Meta.is_wayland_compositor() &&
          ((background instanceof Meta.X11BackgroundActor) !== (blurType !== BlurType.Transparent));
-      const changesDirectKawase = !wantsViewport && !background._blurCinnamonViewport &&
-         staticBlurType(blurType) === BlurType.DualKawase &&
-         !(this._getBlurEffect(background) instanceof dualKawaseKind(false));
-      return this._viewportMismatch(background, blurType, wantsViewport) || changesBackgroundKind || changesDirectKawase;
+      return this._viewportMismatch(background, blurType, wantsViewport) || changesBackgroundKind;
    }
 
    // Whether background has to be rebuilt to gain or lose its viewport, or because the viewport was made for a
@@ -2973,10 +2831,10 @@ class BlurBase {
    // is registered with the CloneManager and has windows cloned into it, so switching between the two rebuilds
    // the background.
    _viewportMismatch(background, blurType, wantsViewport) {
-      let viewport = background._blurCinnamonViewport;
+      let viewport = background._cinnaFrostViewport;
       if (!viewport)
          return wantsViewport;
-      return !wantsViewport || viewport._blurCinnamonDynamic !== isDynamicBlurType(blurType);
+      return !wantsViewport || viewport._cinnaFrostDynamic !== isDynamicBlurType(blurType);
    }
 
    // Generic viewport teardown helper for every consumer besides windows (BlurApplications does
@@ -2984,14 +2842,14 @@ class BlurBase {
    // (which internally strips both actors' effects first - see the reentrancy-race comment on
    // destroy() below) instead of just background.destroy()/viewport.destroy() directly, and must
    // call it *before* removing/destroying background so the effects-strip can still read
-   // background._blurCinnamonViewport.
+   // background._cinnaFrostViewport.
    //
    // Several subclasses (BlurOSD, BlurPanels, BlurDesklets, ...) define their own no-arg destroy()
    // for whole-manager teardown, which would silently shadow BlurBase.prototype.destroy(background)
    // if this called `this.destroy(background)` - so it calls the base class's version explicitly
    // (exactly what a subclass's own `super.destroy(background)` does) rather than through `this`.
    _destroyBackgroundAndViewport(background, parent=null) {
-      let viewport = background._blurCinnamonViewport;
+      let viewport = background._cinnaFrostViewport;
       BlurBase.prototype.destroy.call(this, background);
       if (viewport) {
          let viewportParent = parent || viewport.get_parent();
@@ -3037,10 +2895,10 @@ class BlurBase {
    destroy(background) {
       removeStaticWallpaper(background);
       untrackScreenSize(background);
-      if (background._blurCinnamonDimmer) {
-         background._blurCinnamonGroup.remove_child(background._blurCinnamonDimmer);
-         background._blurCinnamonDimmer.destroy();
-         delete background._blurCinnamonDimmer;
+      if (background._cinnaFrostDimmer) {
+         background._cinnaFrostGroup.remove_child(background._cinnaFrostDimmer);
+         background._cinnaFrostDimmer.destroy();
+         delete background._cinnaFrostDimmer;
       }
       let effect = this._getCornerEffect(background);
       if (effect) {
@@ -3063,7 +2921,7 @@ class BlurBase {
       // viewport too, one at a time, the same way background's own effects are removed above,
       // *before* the caller destroys either actor. Callers must call this (or otherwise strip
       // viewport's effects) before destroying viewport, not after.
-      let viewport = background._blurCinnamonViewport;
+      let viewport = background._cinnaFrostViewport;
       if (viewport) {
          effect = this._getCornerEffect(viewport);
          if (effect) {
@@ -3219,27 +3077,28 @@ class BlurOSD extends BlurBase {
       }
    }
 
-   _syncActorStyle(actor, transparent, blurType) {
+   _syncActorStyle(actor, transparent) {
       if (!actor) return;
-      const borderStyle = themeBorderStyle(blurType);
-      if (transparent && settings.allowTransparentColorOSD &&
-          (!actor._blurCinnamonData || actor._blurCinnamonData.border_style !== borderStyle)) {
-         // When only the border style changed, start again from the style the actor had before ours
-         const originalStyle = actor._blurCinnamonData ? actor._blurCinnamonData.original_style : actor.get_style();
-         actor._blurCinnamonData = { original_style: originalStyle, border_style: borderStyle };
+      if (transparent && settings.allowTransparentColorOSD && !actor._cinnaFrostData) {
+         actor._cinnaFrostData = {
+            original_color: actor.get_background_color(),
+            original_style: actor.get_style(),
+            original_class: actor.get_style_class_name(),
+            original_pseudo_class: actor.get_style_pseudo_class()
+         };
 
-         let base = originalStyle ? originalStyle.trim() : "";
-         if (base.length > 0 && !base.endsWith(";"))
-            base += ";";
-         const transparentStyle =
+         actor.set_style(
             "background-gradient-direction: vertical; " +
             "background-gradient-start: transparent; " +
             "background-gradient-end: transparent; " +
-            "background: transparent; " + borderStyle;
-         actor.set_style(base.length > 0 ? `${base} ${transparentStyle}` : transparentStyle);
-      } else if ((!transparent || !settings.allowTransparentColorOSD) && actor._blurCinnamonData) {
-         actor.set_style(actor._blurCinnamonData.original_style);
-         delete actor._blurCinnamonData;
+            "background: transparent;"
+         );
+      } else if ((!transparent || !settings.allowTransparentColorOSD) && actor._cinnaFrostData) {
+         actor.set_background_color(actor._cinnaFrostData.original_color);
+         actor.set_style(actor._cinnaFrostData.original_style);
+         actor.set_style_class_name(actor._cinnaFrostData.original_class);
+         actor.set_style_pseudo_class(actor._cinnaFrostData.original_pseudo_class);
+         delete actor._cinnaFrostData;
       }
    }
 
@@ -3248,23 +3107,9 @@ class BlurOSD extends BlurBase {
       target.set_opacity(state.osdActor.get_paint_opacity());
    }
 
-   _getSettingsKey(values) {
-      const [, , blurType, radius] = values;
-      const parts = [...values, settings.allowTransparentColorOSD, settings.dualKawaseMode];
-      if (isLiquidGlassBlurType(blurType))
-         parts.push(settings.liquidGlassBlurMode, settings.liquidGlassHideThemeBorders, ...Object.values(getLiquidGlassParams(radius)));
-      else if (staticBlurType(blurType) === BlurType.MonteCarlo)
-         parts.push(settings.montecarloIterations, settings.montecarloUseBasePixel, settings.montecarloPerferCloserPixels);
-      return parts.join("|");
-   }
-
-   _scheduleReclip(state, showBackground = false, forceCloneRefresh = false) {
+   _scheduleReclip(state, showBackground = false) {
       if (!this._isCurrentState(state))
          return;
-      // Preserve a pending workspace clone refresh if a layout/style signal
-      // replaces this callback before BEFORE_REDRAW runs.
-      if (forceCloneRefresh)
-         state.pendingCloneRefresh = true;
       this._cancelReclip(state);
 
       // Keep the callback registered until preparation succeeds
@@ -3279,8 +3124,7 @@ class BlurOSD extends BlurBase {
             return false;
          }
 
-         const clipStatus = state.clipActor.is_mapped() ? this._setClip(state) : 0;
-         if (!clipStatus)
+         if (!state.clipActor.is_mapped() || !this._setClip(state))
             return true;
 
          // A forced layout can emit allocation notifications and replace this
@@ -3289,21 +3133,13 @@ class BlurOSD extends BlurBase {
             return false;
          state.laterId = 0;
 
-         const clipChanged = clipStatus === 2;
-         const needsCloneRefresh = state.pendingCloneRefresh;
-         state.pendingCloneRefresh = false;
-
          if (showBackground) {
-            const wasVisible = state.background.visible;
             this._syncBackgroundOpacity(state);
-            if (!wasVisible) {
-               state.background.show();
-               if (state.viewport) state.viewport.show();
-            }
-            if (isDynamicBlurType(state.blurType) && (!wasVisible || clipChanged || needsCloneRefresh))
-               cloneWindowsForBackgroundNow(state.background, state.background._blurCinnamonDesktopOnly);
-            if (!wasVisible)
-               this._syncActorStyle(state.actor, true, state.blurType);
+            state.background.show();
+            if (state.viewport) state.viewport.show();
+            if (isDynamicBlurType(state.blurType))
+               cloneWindowsForBackgroundNow(state.background, state.background._cinnaFrostDesktopOnly);
+            this._syncActorStyle(state.actor, true);
          }
          return false;
       });
@@ -3321,7 +3157,6 @@ class BlurOSD extends BlurBase {
 
       const values = this._getSettings(settings.osdOverride);
       const [opacity, blendColor, blurType, radius, saturation, grain] = values;
-      const settingsKey = this._getSettingsKey(values);
       const useViewport = this._wantsViewport(blurType);
       let state = this._states.get(osd);
       if (state && (state.actor !== actor || state.clipActor !== clipActor || this._needsBackgroundRebuild(state.background, blurType, useViewport))) {
@@ -3331,46 +3166,32 @@ class BlurOSD extends BlurBase {
 
       if (state) {
          this.parent = state.background.get_parent() || getBackgroundParent();
-         const settingsChanged = state.settingsKey !== settingsKey;
-         if (settingsChanged) {
-            if (state.viewport)
-               this._updateViewportEffects(state.background, state.viewport, ...values);
-            else
-               this._updateEffects(state.background, opacity, blendColor, blurType, radius, saturation);
-            state.blurType = blurType;
-            state.settingsKey = settingsKey;
-            // Margin or theme transparency may have changed; force the next _setClip() to apply.
-            state.lastClip = null;
-            this._syncActorStyle(state.actor, state.background.visible, blurType);
-         }
+         if (state.viewport)
+            this._updateViewportEffects(state.background, state.viewport, ...values);
+         else
+            this._updateEffects(state.background, opacity, blendColor, blurType, radius, saturation);
+         state.blurType = blurType;
 
-         // Repeated slider updates (e.g. holding volume/brightness) reuse the active
-         // background as-is; allocation/style signals handle any actual size change.
-         // Workspace OSD still refreshes because the windows behind it change.
-         if (!isWorkspaceOsd && !settingsChanged && state.background.visible && !state.laterId) {
-            this._syncBackgroundOpacity(state);
-            return;
-         }
-
-         this._scheduleReclip(state, true, isWorkspaceOsd);
+         // Workspace OSD needs an explicit refresh because its visual
+         // source changes when switching workspaces
+         this._scheduleReclip(state, true);
          return;
       }
 
       // Stale marker from a background that has already gone away
-      if (osd._blurCinnamonBackground)
-         delete osd._blurCinnamonBackground;
+      if (osd._cinnaFrostBackground)
+         delete osd._cinnaFrostBackground;
 
       const background = this._createBackgroundAndEffects(opacity, blendColor, blurType, radius, saturation, grain, getBackgroundParent(), 10, true, true, useViewport);
-      const viewport = background._blurCinnamonViewport;
-      background._blurCinnamonName = "OsdWindow";
-      if (viewport) viewport._blurCinnamonName = "OsdWindow";
+      const viewport = background._cinnaFrostViewport;
+      background._cinnaFrostName = "OsdWindow";
+      if (viewport) viewport._cinnaFrostName = "OsdWindow";
       state = {
          osd, actor, clipActor, osdActor, background, viewport, blurType,
-         settingsKey, lastClip: null, pendingCloneRefresh: false,
          signalManager: new SignalManager.SignalManager(null), laterId: 0
       };
       this._states.set(osd, state);
-      osd._blurCinnamonBackground = background;
+      osd._cinnaFrostBackground = background;
 
       try {
          if (isDynamicBlurType(blurType))
@@ -3420,9 +3241,9 @@ class BlurOSD extends BlurBase {
 
       // A native destroy needs resource cleanup, but no CSS restoration.
       if (restoreStyle)
-         this._syncActorStyle(state.actor, false, state.blurType);
+         this._syncActorStyle(state.actor, false);
       else
-         delete state.actor._blurCinnamonData;
+         delete state.actor._cinnaFrostData;
 
       // background (and viewport, when wrapped - see _createBackgroundAndEffects's useViewport)
       // are always parented into global.overlay_group here (the parent argument passed to
@@ -3431,15 +3252,14 @@ class BlurOSD extends BlurBase {
       // parent-detection code here handled.
       const parent = state.background.get_parent() || getBackgroundParent();
       this._destroyBackgroundAndViewport(state.background, parent);
-      if (osd._blurCinnamonBackground === state.background)
-         delete osd._blurCinnamonBackground;
+      if (osd._cinnaFrostBackground === state.background)
+         delete osd._cinnaFrostBackground;
    }
 
-   // Returns 0 if bounds are not ready yet, 1 if unchanged, or 2 if clip/corners were updated.
    _setClip(state) {
       const actor = state.clipActor;
       if (!this._isCurrentState(state) || !actor.get_stage())
-         return 0;
+         return false;
 
       // Use the allocated bounds: width/height may return the preferred
       // size, including theme margins, while a relayout is pending
@@ -3448,35 +3268,21 @@ class BlurOSD extends BlurBase {
       const height = box.y2 - box.y1;
       if (![box.x1, box.y1, width, height].every(Number.isFinite) ||
           width <= 0 || height <= 0)
-         return 0;
+         return false;
 
       // Use the actor that represents the complete popup for
       // both clipping geometry and corner radius
       const themeNode = actor.get_theme_node();
-      let cornerRadius = null;
       if (themeNode) {
-         cornerRadius = themeNode.get_border_radius(St.Corner.TOPLEFT);
+         let cornerRadius = themeNode.get_border_radius(St.Corner.TOPLEFT);
          if (cornerRadius === 9999)
             cornerRadius = Math.min(width, height) / 2;
-         cornerRadius /= global.ui_scale;
+         this._updateViewportCornerRadius(state.background, state.viewport, cornerRadius / global.ui_scale, true, true);
       }
-
-      // Avoid re-applying clip and re-cloning when a signal (such as style-changed
-      // from our own transparent style override) fires with identical geometry.
-      const prev = state.lastClip;
-      if (prev &&
-          prev[0] === box.x1 && prev[1] === box.y1 &&
-          prev[2] === width && prev[3] === height &&
-          prev[4] === cornerRadius)
-         return 1;
-
-      if (cornerRadius !== null)
-         this._updateViewportCornerRadius(state.background, state.viewport, cornerRadius, true, true);
       if (!this._isCurrentState(state))
-         return 0;
+         return false;
       this._applyBackgroundClip(state.background, state.viewport, box.x1, box.y1, width, height);
-      state.lastClip = [box.x1, box.y1, width, height, cornerRadius];
-      return 2;
+      return true;
    }
 
    destroy() {
@@ -3540,19 +3346,19 @@ class BlurClassicSwitcher extends BlurBase {
    _showBackground(switcher) {
       let actor = switcher._appList.actor;
       if (actor) {
-         let [opacity, blendColor, blurType, radius, saturation, grain] = this._getSettings(settings.appswitcherOverride);
          if (settings.allowTransparentColorSwitcher) {
             actor.set_style( "background-gradient-direction: vertical; background-gradient-start: transparent; " +
-                             "background-gradient-end: transparent; background: transparent; " + themeBorderStyle(blurType) );
+                             "background-gradient-end: transparent; background: transparent;" );
          }
 
          // Create the effects and the background actor to apply to effects to
+         let [opacity, blendColor, blurType, radius, saturation, grain] = this._getSettings(settings.appswitcherOverride);
          this._blurType = blurType
          let useViewport = this._wantsViewport(blurType);
          this._background = this._createBackgroundAndEffects(opacity, blendColor, blurType, radius, saturation, grain, getBackgroundParent(), 10, true, true, useViewport);
-         this._background._blurCinnamonName = "ClassicSwitcher";
-         this._viewport = this._background._blurCinnamonViewport;
-         if (this._viewport) this._viewport._blurCinnamonName = "ClassicSwitcher";
+         this._background._cinnaFrostName = "ClassicSwitcher";
+         this._viewport = this._background._cinnaFrostViewport;
+         if (this._viewport) this._viewport._cinnaFrostName = "ClassicSwitcher";
 
          let themeNode = actor.get_theme_node();
          if (themeNode) {
@@ -3917,22 +3723,11 @@ class BlurPanels extends BlurBase {
       }
    }
 
-   // Point the Liquid Glass glare the right way for the panel's position. Called from _setClip(), since that runs
-   // after the effect is created or updated and also when the panel is moved to another screen edge (Cinnamon keeps
-   // the same Panel object then).
-   _syncGlareDirection(panel) {
-      let blurredPanel = panel.__blurredPanel;
-      let blurEffect = this._getBlurEffect(blurredPanel.viewport || blurredPanel.background);
-      if (blurEffect instanceof Refraction.RefractionEffect)
-         blurEffect.fresnel_angle = liquidGlassFresnelAngle(panel.panelPosition);
-   }
-
    _setClip(panel){
       if (panel && panel.__blurredPanel && panel.__blurredPanel.background) {
          let actor = panel.actor;
          let background = panel.__blurredPanel.background;
          let viewport = panel.__blurredPanel.viewport;
-         this._syncGlareDirection(panel);
          if (actor.is_visible()) {
             this._applyBackgroundClip(background, viewport, ...getPanelRect(actor));
          } else {
@@ -4022,7 +3817,7 @@ class BlurPanels extends BlurBase {
    }
 
    _getHoverCacheDir() {
-      return GLib.build_filenamev([GLib.get_user_cache_dir(), "BlurCinnamon"]);
+      return GLib.build_filenamev([GLib.get_user_cache_dir(), "CinnaFrost"]);
    }
 
    _buildHoverCss() {
@@ -4231,10 +4026,10 @@ class BlurPanels extends BlurBase {
 
       let useViewport = this._wantsViewport(blurType);
       let background = this._createBackgroundAndEffects(opacity, blendColor, blurType, radius, saturation, grain, getBackgroundParent(), cornerRadius, topRadius!==0, bottomRadius!==0, useViewport);
-      background._blurCinnamonName = "Panel";
+      background._cinnaFrostName = "Panel";
       blurredPanel.background = background;
-      blurredPanel.viewport = background._blurCinnamonViewport;
-      if (blurredPanel.viewport) blurredPanel.viewport._blurCinnamonName = "Panel";
+      blurredPanel.viewport = background._cinnaFrostViewport;
+      if (blurredPanel.viewport) blurredPanel.viewport._cinnaFrostName = "Panel";
       this._setClip(panel);
 
       if (isDynamicBlurType(blurType)) {
@@ -4277,7 +4072,7 @@ class BlurPanels extends BlurBase {
             let [opacity, blendColor, blurType, radius, saturation, grain, customCSS] = panelSettings;
 
             let dimmerColor = this._getColor( blendColor, 0 );
-            blurredPanel.background._blurCinnamonDimmer.set_background_color(dimmerColor);
+            blurredPanel.background._cinnaFrostDimmer.set_background_color(dimmerColor);
 
             // The desaturate effect lives on viewport, not background, once wrapped (see
             // _createBackgroundAndEffects's useViewport) - background itself only carries the
@@ -4304,7 +4099,7 @@ class BlurPanels extends BlurBase {
             let [opacity, blendColor, blurType, radius, saturation, grain, customCSS] = panelSettings;
 
             let dimmerColor = this._getColor( blendColor, opacity );
-            blurredPanel.background._blurCinnamonDimmer.set_background_color(dimmerColor);
+            blurredPanel.background._cinnaFrostDimmer.set_background_color(dimmerColor);
 
             // See the matching comment in _onEnterEvent - the desat effect lives on viewport once
             // wrapped.
@@ -4370,10 +4165,10 @@ class BlurPanels extends BlurBase {
       this._cubeDesktopOnly = new Map();
       this._blurredPanels.forEach( (blurredPanel) => {
          let background = blurredPanel.background;
-         if (!background || !this._isDynamicEffectActive(background) || background._blurCinnamonDesktopOnly)
+         if (!background || !this._isDynamicEffectActive(background) || background._cinnaFrostDesktopOnly)
             return;
-         this._cubeDesktopOnly.set(background, background._blurCinnamonDesktopOnly);
-         background._blurCinnamonDesktopOnly = true;
+         this._cubeDesktopOnly.set(background, background._cinnaFrostDesktopOnly);
+         background._cinnaFrostDesktopOnly = true;
          cloneWindowsForBackgroundNow(background, true);
       });
    }
@@ -4382,9 +4177,9 @@ class BlurPanels extends BlurBase {
       if (!this._cubeDesktopOnly) return;
       this._cubeDesktopOnly.forEach( (desktopOnly, background) => {
          // Skip backgrounds that were destroyed or lost their Dynamic effect in the meantime
-         if (!this._isDynamicEffectActive(background) || !background._blurCinnamonWinClones)
+         if (!this._isDynamicEffectActive(background) || !background._cinnaFrostWinClones)
             return;
-         background._blurCinnamonDesktopOnly = desktopOnly;
+         background._cinnaFrostDesktopOnly = desktopOnly;
          cloneWindowsForBackgroundNow(background, desktopOnly);
       });
       this._cubeDesktopOnly = null;
@@ -4598,17 +4393,100 @@ const MENU_TRANSPARENT_STYLE = "background-gradient-direction: vertical; backgro
                                "background-gradient-end: transparent; background: transparent;";
 
 class BlurPopupMenus extends BlurBase {
+   _createSlot(opacity, blendColor, blurType, radius, saturation, grain, wantsViewport) {
+      let background = this._createBackgroundAndEffects(
+         opacity, blendColor, blurType, radius, saturation, grain,
+         getBackgroundParent(), 10, true, true, wantsViewport
+      ); // Assume a corner radius of 10, it will be fixed if needed
+      background._cinnaFrostName = "Menus";
+      background._blurCinnamonName = "Menus"; // Interop with applets checking _blurCinnamonName
+      let viewport = background._cinnaFrostViewport;
+      if (viewport) {
+         viewport._cinnaFrostName = "Menus";
+         viewport._blurCinnamonName = "Menus";
+      }
+      return { background, viewport };
+   }
+
+   _ensureSlots(count) {
+      if (this._slots.length >= count)
+         return;
+      let [opacity, blendColor, blurType, radius, saturation, grain] = this._getSettings(settings.popupOverride);
+      let wantsViewport = this._wantsViewport(blurType);
+      while (this._slots.length < count) {
+         this._slots.push(this._createSlot(opacity, blendColor, blurType, radius, saturation, grain, wantsViewport));
+      }
+   }
+
+   _hideSlot(slot) {
+      this._destroyDynamicEffect(slot.background);
+      this._applyBackgroundClip(slot.background, slot.viewport, 0, 0, 0, 0);
+      slot.background.hide();
+      if (slot.viewport) slot.viewport.hide();
+   }
+
+   _getMenuTargets(menu) {
+      if (!menu)
+         return [];
+      let raw = menu._cinnaFrostTargets || menu._blurCinnamonTargets;
+      if (!raw || typeof raw[Symbol.iterator] !== 'function')
+         return [];
+      let targets = [];
+      for (const actor of raw) {
+         if (actor && !(typeof actor.is_finalized === 'function' && actor.is_finalized()))
+            targets.push(actor);
+      }
+      return targets;
+   }
+
+   _clearTargetSignals() {
+      if (this._targetSignalManager)
+         this._targetSignalManager.disconnectAllSignals();
+      this._trackedTargets = [];
+   }
+
+   _syncTargetSignals(menu, targets) {
+      if (targets.length === this._trackedTargets.length &&
+          targets.every((t, idx) => t === this._trackedTargets[idx])) {
+         return;
+      }
+      this._clearTargetSignals();
+      if (menu !== this._currentMenu || targets.length === 0)
+         return;
+      this._trackedTargets = targets.slice();
+      const queueReclip = () => this._queueMenuReclip(menu);
+      for (const target of targets) {
+         this._targetSignalManager.connect(target, "notify::allocation", queueReclip);
+         this._targetSignalManager.connect(target, "notify::size", queueReclip);
+         this._targetSignalManager.connect(target, "notify::position", queueReclip);
+         this._targetSignalManager.connect(target, "notify::visible", queueReclip);
+         this._targetSignalManager.connect(target, "destroy", queueReclip);
+      }
+   }
+
+   _applyTargetCornerRadius(target, slot) {
+      if (!target || typeof target.get_theme_node !== 'function' || !target.get_stage())
+         return;
+      let themeNode = target.get_theme_node();
+      if (!themeNode)
+         return;
+      let tl = themeNode.get_border_radius(St.Corner.TOPLEFT);
+      let tr = themeNode.get_border_radius(St.Corner.TOPRIGHT);
+      let bl = themeNode.get_border_radius(St.Corner.BOTTOMLEFT);
+      let br = themeNode.get_border_radius(St.Corner.BOTTOMRIGHT);
+      let cornersTop = (tl > 0 || tr > 0);
+      let cornersBottom = (bl > 0 || br > 0);
+      let radius = Math.max(tl, tr, bl, br) / global.ui_scale;
+      this._updateViewportCornerRadius(slot.background, slot.viewport, radius, cornersTop, cornersBottom);
+   }
+
    constructor() {
       super();
       debugMsg( "Constructing popup menu object" );
       this._menus = [];
-      this._reclipStageId = 0;
-      this._reclipWakeId = 0;
-      this._pendingShow = false;
-      this._pendingDynamicBlur = false;
-      this._lastClipRect = null;
-      this._appliedCornerRadius = null;
-      this._themeVersion = 0;
+      this._reclipLaterId = 0;
+      this._targetSignalManager = new SignalManager.SignalManager(null);
+      this._trackedTargets = [];
       blurPopupMenusThis = this; // Make "this" available to monkey patched functions
       this.original_popupmenu_open = PopupMenu.PopupMenu.prototype.open;
       PopupMenu.PopupMenu.prototype.open = this._popupMenuOpen;
@@ -4619,10 +4497,9 @@ class BlurPopupMenus extends BlurBase {
       this._boxColor = this._getColor( "rgba(0,0,0,0)", 0/*blendColor, opacity*/ );
 
       let useViewport = this._wantsViewport(blurType);
-      this._background = this._createBackgroundAndEffects(opacity, blendColor, blurType, radius, saturation, grain, getBackgroundParent(), 10, true, true, useViewport); // Assume a corner radius of 10, it will be fixed if needed
-      this._background._blurCinnamonName = "Menus";
-      this._viewport = this._background._blurCinnamonViewport;
-      if (this._viewport) this._viewport._blurCinnamonName = "Menus";
+      this._slots = [this._createSlot(opacity, blendColor, blurType, radius, saturation, grain, useViewport)];
+      this._background = this._slots[0].background;
+      this._viewport = this._slots[0].viewport;
 
       // Setup the popup menu accent color
       let accentOpacity = settings.popupAccentOpacity;
@@ -4633,8 +4510,6 @@ class BlurPopupMenus extends BlurBase {
       // A theme change can change whether a theme paints the menu sidebars, so those accent decisions must be redone
       this._themeContext = St.ThemeContext.get_for_stage(global.stage);
       this._themeChangedId = this._themeContext.connect("changed", () => this._onThemeChanged());
-      this._scaleChangedId = global.connect("scale-changed", () => this._onScaleChanged());
-      this._monitorsChangedId = Main.layoutManager.connect("monitors-changed", () => { this._lastClipRect = null; });
       debugMsg( "BlurPopupMenus initilized, actor hidden" );
    }
 
@@ -4654,20 +4529,17 @@ class BlurPopupMenus extends BlurBase {
       {
          debugMsg( "Attaching to a new popup menu, _popupMenuOpen()" );
          blurPopupMenusThis._blurPopupMenu(this);
-         if (settings.allowTransparentColorPopup && !this.isOpen &&
-             this.actor && !(this.actor.is_finalized && this.actor.is_finalized()) &&
-             this.actor.get_stage())
-         {
-            blurPopupMenusThis._prepareMenuStyle(this);
-         }
       } else {
          // If we applied effects to this menu in the past, remove the effects now
          let idx = blurPopupMenusThis._menus.indexOf(this);
          if (idx !== -1) {
             blurPopupMenusThis._cancelAccentActorsScan(this);
-            this.blurCinnamonSignalManager.disconnectAllSignals();
+            if (blurPopupMenusThis._currentMenu === this)
+               blurPopupMenusThis._clearTargetSignals();
+            this._cinnaFrostSignalManager.disconnectAllSignals();
+            delete this._cinnaFrostSignalManager;
             delete this.blurCinnamonSignalManager;
-            blurPopupMenusThis._clearMenuAccentState(this);
+            blurPopupMenusThis._restoreMenuStyle(this);
             blurPopupMenusThis._menus.splice( idx, 1 );
          }
       }
@@ -4675,242 +4547,204 @@ class BlurPopupMenus extends BlurBase {
    }
 
    _cancelMenuReclip() {
-      if (this._reclipStageId) {
-         global.stage.disconnect(this._reclipStageId);
-         this._reclipStageId = 0;
-      }
-      if (this._reclipWakeId) {
-         Meta.later_remove(this._reclipWakeId);
-         this._reclipWakeId = 0;
+      if (this._reclipLaterId) {
+         Meta.later_remove(this._reclipLaterId);
+         this._reclipLaterId = 0;
       }
    }
 
-   _syncMenuOpacity(menu) {
-      if (menu !== this._currentMenu || !this._background)
-         return;
-      const opacity = menu.actor.visible ? menu.actor.opacity : 0;
-      if (this._viewport) {
-         // Keep the underlying expanded background transparent; only the viewport paints visibly.
-         this._viewport.opacity = opacity;
-         this._background.opacity = 0;
-      } else {
-         this._background.opacity = opacity;
-      }
-   }
-
-   _updateMenuCornerRadius(menu) {
-      let cornerRadius;
-      const scale = global.ui_scale;
-      if (menu._blurCinnamonCornerThemeVersion === this._themeVersion &&
-          menu._blurCinnamonCornerScale === scale &&
-          menu._blurCinnamonCornerRadius !== undefined) {
-         cornerRadius = menu._blurCinnamonCornerRadius;
-      } else {
-         // The menu's rounded corners could be applied to the box or the menu's actor, so check both.
-         // A non-zero radius on menu.actor takes precedence over menu.box.
-         cornerRadius = 0;
-         let actorNode = menu.actor.get_theme_node();
-         let actorRadius = actorNode ? actorNode.get_border_radius(St.Corner.TOPLEFT) : 0;
-         if (actorRadius != 0) {
-            cornerRadius = actorRadius / scale;
-         } else {
-            let boxNode = menu.box.get_theme_node();
-            if (boxNode)
-               cornerRadius = boxNode.get_border_radius(St.Corner.TOPLEFT) / scale;
-         }
-         if (menu.actor.get_stage()) {
-            menu._blurCinnamonCornerRadius = cornerRadius;
-            menu._blurCinnamonCornerThemeVersion = this._themeVersion;
-            menu._blurCinnamonCornerScale = scale;
-         }
-      }
-      if (this._appliedCornerRadius !== cornerRadius) {
-         this._appliedCornerRadius = cornerRadius;
-         this._updateViewportCornerRadius(this._background, this._viewport, cornerRadius, true, true);
-         // A newly created or updated corner effect needs its clip rect refreshed in _setClip().
-         this._lastClipRect = null;
-      }
-   }
-
-   _queueMenuReclip(menu, wakeStage = false) {
-      if (menu !== this._currentMenu)
+   _queueMenuReclip(menu) {
+      if (menu !== this._currentMenu || this._reclipLaterId)
          return;
 
-      if (!this._reclipStageId) {
-         let stageId = 0;
-         const isCurrent = () => this._currentMenu === menu && this._reclipStageId === stageId;
-         // Run on stage "before-update" (after timelines and BEFORE_REDRAW repositioning, and before
-         // Clutter's stage relayout/paint) so slide-in/out and submenu/layout changes land in the
-         // same frame without mutating geometry during allocation or paint.
-         stageId = global.stage.connect("before-update", () => {
-            if (!isCurrent()) return;
-            if (this._reclipWakeId) {
-               Meta.later_remove(this._reclipWakeId);
-               this._reclipWakeId = 0;
+      let laterId = 0;
+      const isCurrent = () => this._currentMenu === menu && this._reclipLaterId === laterId;
+      laterId = Meta.later_add(Meta.LaterType.BEFORE_REDRAW, () => {
+         if (!isCurrent()) return false;
+         try {
+            const actor = menu.actor;
+            if (!actor.visible) {
+               for (const slot of this._slots)
+                  this._applyBackgroundClip(slot.background, slot.viewport, 0, 0, 0, 0);
+               if (isCurrent()) this._reclipLaterId = 0;
+               return false;
             }
-            try {
-               const actor = menu.actor;
-               if (!actor.visible) {
-                  this._pendingShow = false;
-                  this._background.hide();
-                  if (this._viewport) this._viewport.hide();
-                  if (isCurrent()) {
-                     global.stage.disconnect(stageId);
-                     this._reclipStageId = 0;
-                  }
-                  return;
-               }
-               if (!actor.get_stage() || !actor.is_mapped())
-                  return;
+            if (!actor.get_stage() || !actor.is_mapped())
+               return true;
 
-               const ready = this._setClip(menu);
-               if (!isCurrent()) return;
-               if (!ready) return;
+            const ready = this._setClip(menu);
+            if (!isCurrent()) return false;
+            if (!ready) return true;
 
-               if (this._pendingShow) {
-                  this._pendingShow = false;
-                  this._syncMenuOpacity(menu);
-                  const alreadyDynamic = this._isDynamicEffectActive(this._background);
-                  if (!this._background.mapped && alreadyDynamic && this._background._blurCinnamonRecloneId) {
-                     Mainloop.source_remove(this._background._blurCinnamonRecloneId);
-                     this._background._blurCinnamonRecloneId = 0;
-                  }
-                  this._background.show();
-                  if (this._viewport) this._viewport.show();
-                  debugMsg( "Blurred actor is now visible" );
-                  if (this._pendingDynamicBlur && !alreadyDynamic) {
-                     this._createDynamicEffect(this._background);
-                  }
-               }
-
-               // Flush any pending window clone update before this frame paints instead of waiting for an idle.
-               const background = this._background;
-               if (cloneManager && background._blurCinnamonWinClones && background._blurCinnamonRecloneId) {
-                  Mainloop.source_remove(background._blurCinnamonRecloneId);
-                  background._blurCinnamonRecloneId = 0;
+            // The initial clip is empty, so addBackground() cannot populate window clones yet.
+            // Populate them before this frame is painted instead of waiting for an idle.
+            // Pending work also includes window changes unrelated to the menu's geometry.
+            for (const slot of this._slots) {
+               const background = slot.background;
+               if (cloneManager && background._cinnaFrostWinClones && background._cinnaFrostRecloneId) {
+                  Mainloop.source_remove(background._cinnaFrostRecloneId);
+                  background._cinnaFrostRecloneId = 0;
                   cloneManager.backgroundClipChangedNow(background);
                }
-               if (!isCurrent()) return;
-               global.stage.disconnect(stageId);
-               this._reclipStageId = 0;
-            } catch (error) {
-               if (isCurrent()) {
-                  global.stage.disconnect(stageId);
-                  this._reclipStageId = 0;
-                  this._pendingShow = false;
-                  this._lastClipRect = null;
-                  this._background.hide();
-                  if (this._viewport) this._viewport.hide();
-               }
-               global.logError(error);
             }
-         });
-         this._reclipStageId = stageId;
-      }
-
-      // Connecting "before-update" does not schedule a frame by itself; wake the frame clock
-      // when opening or refreshing a menu whose allocation may not change.
-      if (wakeStage && !this._reclipWakeId) {
-         this._reclipWakeId = Meta.later_add(Meta.LaterType.BEFORE_REDRAW, () => {
-            this._reclipWakeId = 0;
+            if (!isCurrent()) return false;
+            this._reclipLaterId = 0;
             return false;
-         });
-      }
+         } catch (error) {
+            if (isCurrent()) {
+               this._reclipLaterId = 0;
+               for (const slot of this._slots)
+                  this._applyBackgroundClip(slot.background, slot.viewport, 0, 0, 0, 0);
+            }
+            global.logError(error);
+            return false;
+         }
+      });
+      this._reclipLaterId = laterId;
    }
 
-   // Set the visible section of the background based on the size of the popup menu
+   _setMultiCardClip(menu, targets) {
+      const reclipLaterId = this._reclipLaterId;
+      let actor = menu.actor;
+      if (!actor.visible) {
+         for (const slot of this._slots)
+            this._hideSlot(slot);
+         return true;
+      }
+
+      this._ensureSlots(targets.length);
+      this._syncTargetSignals(menu, targets);
+
+      for (let i = targets.length; i < this._slots.length; i++)
+         this._hideSlot(this._slots[i]);
+
+      let [, , blurType] = this._getSettings(settings.popupOverride);
+      let isDynamic = isDynamicBlurType(blurType);
+      let allReady = true;
+
+      for (let i = 0; i < targets.length; i++) {
+         let target = targets[i];
+         let slot = this._slots[i];
+
+         if (!target || (typeof target.is_finalized === 'function' && target.is_finalized()) ||
+             !target.visible || !target.get_stage() || !target.is_mapped()) {
+            this._hideSlot(slot);
+            continue;
+         }
+
+         const box = Cinnamon.util_get_transformed_allocation(target);
+         const width = box.x2 - box.x1;
+         const height = box.y2 - box.y1;
+         if (![box.x1, box.y1, width, height].every(Number.isFinite) || width <= 0 || height <= 0) {
+            this._applyBackgroundClip(slot.background, slot.viewport, 0, 0, 0, 0);
+            allReady = false;
+            continue;
+         }
+
+         if (menu !== this._currentMenu || reclipLaterId !== this._reclipLaterId)
+            return false;
+
+         this._applyTargetCornerRadius(target, slot);
+         this._applyBackgroundClip(slot.background, slot.viewport, box.x1, box.y1, width, height);
+         slot.background.show();
+         if (slot.viewport) slot.viewport.show();
+         if (isDynamic && !this._isDynamicEffectActive(slot.background))
+            this._createDynamicEffect(slot.background);
+      }
+
+      return allReady;
+   }
+
+   // Set the visible section of the background based on the size of the popup menu (or its multi-card targets)
    _setClip(menu){
-      const reclipStageId = this._reclipStageId;
+      const reclipLaterId = this._reclipLaterId;
       if (menu && this._currentMenu && menu === this._currentMenu) {
+         let targets = this._getMenuTargets(menu);
+         if (targets.length > 0) {
+            return this._setMultiCardClip(menu, targets);
+         }
+
+         this._clearTargetSignals();
+         for (let i = 1; i < this._slots.length; i++)
+            this._hideSlot(this._slots[i]);
+
          let actor = menu.actor;
          if (actor.visible) {
-            let themeNode = actor.get_theme_node();
+            let themeNode = menu.actor.get_theme_node();
             let pLeft = themeNode.get_padding(St.Side.LEFT);
             let pRight = themeNode.get_padding(St.Side.RIGHT);
             let pTop = themeNode.get_padding(St.Side.TOP);
             let pBottom = themeNode.get_padding(St.Side.BOTTOM);
             let bm = menu.box.get_margin();
-            // Completing pending layout can trigger PopupMenu._allocationChanged(), which calls
-            // set_position() and invalidates the allocation again. Loop briefly so the repositioned
-            // box settles before we clip and before Clutter paints this frame.
-            let box = null;
-            for (let pass = 0; pass < 3; pass++) {
-               box = Cinnamon.util_get_transformed_allocation(actor);
-               // Completing layout can emit signals that close, reopen or replace this menu.
-               if (menu !== this._currentMenu || reclipStageId !== this._reclipStageId || !actor.visible)
-                  return false;
-               if (actor.has_allocation())
-                  break;
-            }
+            // Read allocated bounds only after layout. The width/height properties
+            // may include CSS margins while a relayout is pending.
+            // BEFORE_REDRAW can run before Clutter's normal relayout. This helper completes
+            // pending layout here. Waiting for has_allocation() can stall throughout an animation.
+            // _setClip() runs from the scheduled callback, never directly inside allocation handlers.
+            const box = Cinnamon.util_get_transformed_allocation(actor);
             const width = box.x2 - box.x1;
             const height = box.y2 - box.y1;
             if (![box.x1, box.y1, width, height].every(Number.isFinite) || width <= 0 || height <= 0)
                return false;
-            const x = box.x1 + bm.left + pLeft;
-            const y = box.y1 + bm.top + pTop;
-            const w = width - (bm.left + bm.right + pLeft + pRight);
-            const h = height - (bm.top + bm.bottom + pTop + pBottom);
-            const prev = this._lastClipRect;
-            if (prev && prev[0] === x && prev[1] === y && prev[2] === w && prev[3] === h)
-               return true;
-            this._lastClipRect = [x, y, w, h];
-            this._applyBackgroundClip(this._background, this._viewport, x, y, w, h);
+            // Completing layout can emit signals that close, reopen or replace this menu.
+            if (menu !== this._currentMenu || reclipLaterId !== this._reclipLaterId)
+               return false;
+            this._applyBackgroundClip(this._background, this._viewport,
+               box.x1+bm.left+pLeft, box.y1+bm.top+pTop,
+               width-(bm.left+bm.right+pLeft+pRight), height-(bm.top+bm.bottom+pTop+pBottom));
          } else {
-            this._background.hide();
-            if (this._viewport) this._viewport.hide();
+            this._applyBackgroundClip(this._background, this._viewport, 0, 0, 0, 0);
          }
          return true;
       }
       return false;
    }
 
-   // Pre-apply accent and box styles before PopupMenu.open() maps the actor so StWidget does not
-   // animate theme transition-duration from the opaque theme background on the first open.
-   // Leave _foundAccentActors unset until _onOpenStateChanged() so lazily built children are still found.
-   _prepareMenuStyle(menu) {
-      if (menu._blurCinnamonChangeCount != this._changeCount) {
-         debugMsg( "Applying new settings to menu" );
-         this._reapplyMenuStyle(menu, this._boxColor);
-      }
-      menu._blurCinnamonChangeCount = this._changeCount;
-
-      if (!menu._foundAccentActors) {
-         this._findAccentActors(menu, menu.actor);
-      }
-      this._reapplyAccentActorsStyle(menu);
-
-      if (!menu.box._blurCinnamonData) {
-         this._applyActorStyle(menu.box, this._boxColor, this._getBorderStyle());
-      }
-   }
-
    _onOpenStateChanged(menu, open) {
       if (open) {
          this._cancelAccentActorsScan(this._currentMenu);
+         this._clearTargetSignals();
          debugMsg( `Applying setting to new popup menu: ${menu}` );
          let [opacity, blendColor, blurType, radius, saturation] = this._getSettings(settings.popupOverride);
+         let targets = this._getMenuTargets(menu);
+         let isMultiCard = targets.length > 0;
 
          if (settings.allowTransparentColorPopup) {
-            // Has some Blur Cinnamon settings changed since we last opened this menu?
-            if (menu._blurCinnamonChangeCount != this._changeCount) {
+            // Has some CinnaFrost settings changed since we last opened this menu?
+            if (menu._cinnaFrostChangeCount != this._changeCount) {
                debugMsg( "Applying new settings to menu" );
                this._reapplyMenuStyle(menu, this._boxColor);
             }
-            menu._blurCinnamonChangeCount = this._changeCount;
+            menu._cinnaFrostChangeCount = this._changeCount;
 
             // Find all the accent actors and adjust their transparency and background color
             if (!menu._foundAccentActors) {
                this._findAccentActors(menu, menu.actor);
-               menu._foundAccentActors = true;
+               menu._foundAccentActors=true;
+            } else {
+               this._reapplyAccentActorsStyle(menu);
             }
-            this._reapplyAccentActorsStyle(menu);
 
             // Adjust the menu transparency and color for the menu box if required
-            if (!menu.box._blurCinnamonData) {
-               this._applyActorStyle(menu.box, this._boxColor, this._getBorderStyle());
+            if (!menu.box._cinnaFrostData) {
+               this._applyActorStyle(menu.box, this._boxColor);
             }
 
-            this._updateMenuCornerRadius(menu);
+            if (!isMultiCard) {
+               // The menu's rounded corners could be applied to the box or the menus actor, so we have to check both
+               // We are assuming that all corners have the same radius, hope that is true.
+               let themeNode = menu.box.get_theme_node();
+               if (themeNode) {
+                  let radius = themeNode.get_border_radius(St.Corner.TOPLEFT);
+                  this._updateViewportCornerRadius( this._background, this._viewport, radius/global.ui_scale, true, true );
+               }
+               themeNode = menu.actor.get_theme_node();
+               if (themeNode) {
+                  let radius = themeNode.get_border_radius(St.Corner.TOPLEFT);
+                  if (radius != 0)
+                     this._updateViewportCornerRadius( this._background, this._viewport, radius/global.ui_scale, true, true );
+               }
+            }
 
             // PopupMenu.open() calls setMaxHeight() just before emitting 'open-state-changed', which replaces
             // menu.actor's inline style with "max-height: Npx; max-width: Npx;". We must append to that style
@@ -4918,37 +4752,45 @@ class BlurPopupMenus extends BlurBase {
             // and PopupSubMenu._needsScrollbar() sees no max-height, so sub-menu scrollbars are disabled
             // (see cinnamon-spices-extensions issue #1117, Radio3.0 applet). setMaxHeight() resets the style on
             // every open, but guard against duplicating our fragment in case a menu overrides setMaxHeight().
-            // The border fragment is always redone, since the blur type may have changed since the last open.
-            let curStyle = (menu.actor.get_style() || "").replace(HIDE_THEME_BORDER_STYLE, "").trimEnd();
+            let curStyle = menu.actor.get_style() || "";
             if (!curStyle.includes(MENU_TRANSPARENT_STYLE)) {
-               if (curStyle.length > 0 && !curStyle.endsWith(";"))
+               if (curStyle.length > 0 && !curStyle.trimEnd().endsWith(";"))
                   curStyle += ";";
-               curStyle += (curStyle.length > 0 ? " " : "") + MENU_TRANSPARENT_STYLE;
+               menu.actor.set_style( (curStyle.length > 0 ? curStyle + " " : "") + MENU_TRANSPARENT_STYLE );
             }
-            const borderStyle = themeBorderStyle(blurType);
-            menu.actor.set_style(borderStyle ? curStyle + " " + borderStyle : curStyle);
          }
 
          this._cancelMenuReclip();
-         if (this._currentMenu && this._currentMenu !== menu) {
-            if (this._background.visible) this._background.hide();
-            if (this._viewport && this._viewport.visible) this._viewport.hide();
-         }
          this._currentMenu = menu;
-         this._pendingShow = true;
-         this._pendingDynamicBlur = isDynamicBlurType(blurType);
-         // Keep the background/viewport hidden until before-update computes the real clip rect
-         // (avoiding a 0x0 resize that drops retained blur FBOs on reopen).
-         // Schedule every open, even if the final allocation is unchanged and emits no notification.
-         this._queueMenuReclip(menu, true);
+         let activeCount = isMultiCard ? targets.length : 1;
+         this._ensureSlots(activeCount);
+         for (let i = activeCount; i < this._slots.length; i++)
+            this._hideSlot(this._slots[i]);
 
-         // Track layout changes while the menu is open for frame-accurate reclipping and accent discovery.
-         // Disconnect first in case a menu reopens before its animated close finished.
-         menu.blurCinnamonSignalManager.disconnect("queue-relayout", menu.actor);
-         menu.blurCinnamonSignalManager.connect(menu.actor, 'queue-relayout', () => {
-            this._queueMenuReclip(menu);
-            this._queueAccentActorsScan(menu);
-         });
+         let isDynamic = isDynamicBlurType(blurType);
+         for (let i = 0; i < activeCount; i++) {
+            let slot = this._slots[i];
+            if (isMultiCard)
+               this._applyTargetCornerRadius(targets[i], slot);
+            // Make the background visible but zero size initially, let the paint signal re-clip the background as needed
+            this._applyBackgroundClip(slot.background, slot.viewport, 0, 0, 0, 0);
+            slot.background.show();
+            if (slot.viewport) slot.viewport.show();
+            // If Dynamic Blurring is enabled, create window clones and add them to the background
+            if (isDynamic)
+               this._createDynamicEffect(slot.background);
+         }
+
+         if (isMultiCard)
+            this._syncTargetSignals(menu, targets);
+
+         // Use the exact same clip-rect formula _setClip() uses for every later notify::allocation update
+         // Schedule every open, even if the final allocation is unchanged and emits no notification.
+         this._queueMenuReclip(menu);
+         debugMsg( "Blurred actor is now visible" );
+
+         // Now that the menu is open we need to know if new actors are added so we can check for accent elements
+         menu._cinnaFrostSignalManager.connect(menu.actor, 'queue-relayout', () => this._queueAccentActorsScan(menu) );
       } else {
          this._cancelAccentActorsScan(menu);
       }
@@ -4964,20 +4806,23 @@ class BlurPopupMenus extends BlurBase {
       this._cancelAccentActorsScan(menu);
       if (this._currentMenu === menu) {
          this._cancelMenuReclip();
-         this._pendingShow = false;
-         if (this._background.is_visible()) {
-            // In some cases the Tween for the popupMenu close animation will not call its onComplete function
-            // and therefore no "menu-animated-closed" signal which would call _onClosed().
-            // In those cases we must unblur the popup menu, but the menu is already gone so we just hide the background.
-            debugMsg( "Unblurring on destroy" );
-            this._background.hide();
-            if (this._viewport) this._viewport.hide();
+         this._clearTargetSignals();
+         for (const slot of this._slots) {
+            if (slot.background.is_visible()) {
+               // In some cases the Tween for the popupMenu close animation will not call its onComplete function
+               // and therefore no "menu-animated-closed" signal which would call _onClosed().
+               // In those cases we must unblur the popup menu, but the menu is already gone so we just hide the background.
+               debugMsg( "Unblurring on destroy" );
+            }
+            this._hideSlot(slot);
          }
          this._currentMenu = null;
       }
-      if (menu.blurCinnamonSignalManager) {
-         menu.blurCinnamonSignalManager.disconnectAllSignals();
+      if (menu._cinnaFrostSignalManager) {
+         menu._cinnaFrostSignalManager.disconnectAllSignals();
+         delete menu._cinnaFrostSignalManager;
       }
+      delete menu.blurCinnamonSignalManager;
       let idx = this._menus.indexOf(menu);
       if (idx !== -1) {
          debugMsg( `Removing menu at index ${idx}` );
@@ -4986,17 +4831,17 @@ class BlurPopupMenus extends BlurBase {
    }
 
    _reapplyMenuStyle(menu, color) {
-      if (menu.box._blurCinnamonData) {
+      if (menu.box._cinnaFrostData) {
          this._reapplyActorChildrenStyle(menu.actor);
          // menu.box will have been detected as an accent actor, this will reset the menu.box to the correct color
-         this._applyActorStyle(menu.box, color, this._getBorderStyle());
+         this._applyActorStyle(menu.box, color);
       }
    }
 
    _reapplyActorChildrenStyle(actor) {
       let children = actor.get_children();
       for (let i=0 ; i < children.length ; i++ ) {
-         if (children[i]._blurCinnamonData) {
+         if (children[i]._cinnaFrostData) {
             this._applyActorStyle(children[i], this._accentColor);
          }
          this._reapplyActorChildrenStyle(children[i]);
@@ -5004,157 +4849,108 @@ class BlurPopupMenus extends BlurBase {
    }
 
    _reapplyAccentActorsStyle(menu) {
-      if (!menu._blurCinnamonAccentActors) return;
-      let writeIdx = 0;
-      for (let i = 0; i < menu._blurCinnamonAccentActors.length; i++) {
-         let child = menu._blurCinnamonAccentActors[i];
-         if (child.is_finalized && child.is_finalized()) continue;
-         menu._blurCinnamonAccentActors[writeIdx++] = child;
-         this._applyActorStyle(child, this._accentColor);
-      }
-      menu._blurCinnamonAccentActors.length = writeIdx;
+      menu._cinnaFrostAccentActors.forEach( (child) => this._applyActorStyle(child, this._accentColor) );
    }
 
-   // Style that hides the theme's border on the menu itself (not its accent actors) when using Liquid Glass
-   _getBorderStyle() {
-      return themeBorderStyle(this._getSettings(settings.popupOverride)[2]);
-   }
-
-   _applyActorStyle(actor, color, extraStyle = "") {
+   _applyActorStyle(actor, color) {
+      let radius = 0;
       let style = actor.get_style();
-      let rgba = `rgba(${color.red}, ${color.green}, ${color.blue}, ${color.alpha/255.0})`;
-      if (actor._blurCinnamonData &&
-          style === actor._blurCinnamonData.applied_entry_style &&
-          actor._blurCinnamonData.applied_rgba === rgba &&
-          actor._blurCinnamonData.applied_extra === extraStyle) {
-         return;
-      }
-      if (!actor._blurCinnamonData || style !== actor._blurCinnamonData.applied_entry_style) {
-         actor._blurCinnamonData = {original_entry_color: actor.get_background_color(), original_entry_style: style,
+      if (!actor._cinnaFrostData || style !== actor._cinnaFrostData.applied_entry_style) {
+         actor._cinnaFrostData = {original_entry_color: actor.get_background_color(), original_entry_style: style,
                                     original_entry_class: actor.get_style_class_name(), original_entry_pseudo_class: actor.get_style_pseudo_class()};
       }
 
       // Preserve the original value, including null, for exact restoration.
-      let originalStyle = actor._blurCinnamonData.original_entry_style ?? "";
+      let originalStyle = actor._cinnaFrostData.original_entry_style ?? "";
       if (originalStyle.length > 0 && !originalStyle.trimEnd().endsWith(";"))
          originalStyle += ";";
-      let appliedStyle = originalStyle + (originalStyle.length > 0 ? " " : "") + `background-gradient-direction: vertical; background-gradient-start: ${rgba}; background-gradient-end: ${rgba};` + (extraStyle ? " " + extraStyle : "");
+      let rgba = `rgba(${color.red}, ${color.green}, ${color.blue}, ${color.alpha/255.0})`
+      let appliedStyle = originalStyle + (originalStyle.length > 0 ? " " : "") + `background-gradient-direction: vertical; background-gradient-start: ${rgba}; background-gradient-end: ${rgba};`;
       // Identify CSS exactly so reapplication never rebases it
-      actor._blurCinnamonData.applied_entry_style = appliedStyle;
-      actor._blurCinnamonData.applied_rgba = rgba;
-      actor._blurCinnamonData.applied_extra = extraStyle;
+      actor._cinnaFrostData.applied_entry_style = appliedStyle;
       actor.set_style(appliedStyle);
       return;
    }
 
-   _clearMenuAccentState(menu) {
-      if (menu.box && menu.box._blurCinnamonData) {
+   _restoreMenuStyle(menu) {
+      if (menu.box._cinnaFrostData) {
          this._restoreActorStyle(menu.box);
-      }
-      if (menu.actor && !(menu.actor.is_finalized && menu.actor.is_finalized())) {
          this._restoreActorChildrenStyle(menu.actor);
       }
-      delete menu._foundAccentActors;
-      delete menu._blurCinnamonAccentActors;
-      delete menu._blurCinnamonChangeCount;
    }
 
    _restoreActorChildrenStyle(actor) {
       let children = actor.get_children();
       for (let i=0 ; i < children.length ; i++ ) {
-         if (children[i]._blurCinnamonData) {
+         if (children[i]._cinnaFrostData) {
             this._restoreActorStyle(children[i]);
-         } else if (children[i]._blurCinnamonData === null) {
-            delete children[i]._blurCinnamonData;
          }
          this._restoreActorChildrenStyle(children[i]);
       }
    }
 
    _restoreActorStyle(actor) {
-      let orgStyleData = actor._blurCinnamonData;
+      let orgStyleData = actor._cinnaFrostData;
       actor.set_background_color(orgStyleData.original_entry_color);
       actor.set_style(orgStyleData.original_entry_style);
       actor.set_style_class_name(orgStyleData.original_entry_class);
       actor.set_style_pseudo_class(orgStyleData.original_entry_pseudo_class);
-      delete actor._blurCinnamonData;
+      delete actor._cinnaFrostData;
    }
 
    _cancelAccentActorsScan(menu) {
-      if (menu && menu._blurCinnamonAccentLaterId) {
-         Meta.later_remove(menu._blurCinnamonAccentLaterId);
-         delete menu._blurCinnamonAccentLaterId;
+      if (menu && menu._cinnaFrostAccentLaterId) {
+         Meta.later_remove(menu._cinnaFrostAccentLaterId);
+         delete menu._cinnaFrostAccentLaterId;
       }
    }
 
    // Coalesce content checks before painting; the initial discovery still runs synchronously on open
    _queueAccentActorsScan(menu) {
-      if (menu !== this._currentMenu || !menu.isOpen || !settings.allowTransparentColorPopup || menu._blurCinnamonAccentLaterId)
+      if (menu !== this._currentMenu || !menu.isOpen || !settings.allowTransparentColorPopup || menu._cinnaFrostAccentLaterId)
          return;
 
       const laterId = Meta.later_add(Meta.LaterType.BEFORE_REDRAW, () => {
-         if (menu._blurCinnamonAccentLaterId !== laterId)
+         if (menu._cinnaFrostAccentLaterId !== laterId)
             return false;
          // Allow changes during the traversal to schedule a follow-up check
-         delete menu._blurCinnamonAccentLaterId;
+         delete menu._cinnaFrostAccentLaterId;
          if (menu !== this._currentMenu || !menu.isOpen || !settings.allowTransparentColorPopup)
             return false;
          try {
             this._findAccentActors(menu, menu.actor);
-            menu._foundAccentActors = true;
          } catch (error) {
             global.logError(error);
          }
          return false;
       });
-      menu._blurCinnamonAccentLaterId = laterId;
+      menu._cinnaFrostAccentLaterId = laterId;
    }
 
    // Forget the theme-dependent accent decisions so the sidebars are checked again against the new theme
    _onThemeChanged() {
-      this._themeVersion++;
-      this._appliedCornerRadius = null;
-      this._lastClipRect = null;
       for (const menu of this._menus) {
-         if (menu._blurCinnamonAccentActors) {
-            menu._blurCinnamonAccentActors = menu._blurCinnamonAccentActors.filter( (child) => {
-               if (child.is_finalized && child.is_finalized())
-                  return false;
+         if (menu._cinnaFrostAccentActors) {
+            menu._cinnaFrostAccentActors = menu._cinnaFrostAccentActors.filter( (child) => {
                if (!THEME_CHECKED_ACCENT_CLASSES.includes(child.get_style_class_name()))
                   return true;
-               if (child._blurCinnamonData)
-                  this._restoreActorStyle(child); // Leaves _blurCinnamonData undefined
+               if (child._cinnaFrostData)
+                  this._restoreActorStyle(child); // Leaves _cinnaFrostData undefined
                return false;
             });
          }
-         if (menu.actor && !(menu.actor.is_finalized && menu.actor.is_finalized()))
-            this._clearThemeSkipMarkers(menu.actor);
-         menu._foundAccentActors = false;
+         this._clearThemeSkipMarkers(menu.actor);
          // An open menu won't be rescanned until something changes in it, so rescan it now
-         if (menu === this._currentMenu && menu.isOpen) {
-            if (settings.allowTransparentColorPopup)
-               this._updateMenuCornerRadius(menu);
+         if (menu === this._currentMenu && menu.isOpen)
             this._queueAccentActorsScan(menu);
-            this._queueMenuReclip(menu, true);
-         }
-      }
-   }
-
-   _onScaleChanged() {
-      this._appliedCornerRadius = null;
-      this._lastClipRect = null;
-      if (this._currentMenu && this._currentMenu.isOpen) {
-         if (settings.allowTransparentColorPopup)
-            this._updateMenuCornerRadius(this._currentMenu);
-         this._queueMenuReclip(this._currentMenu, true);
       }
    }
 
    _clearThemeSkipMarkers(actor) {
       for (const child of actor.get_children()) {
-         if (child._blurCinnamonData === null && child instanceof St.BoxLayout &&
+         if (child._cinnaFrostData === null && child instanceof St.BoxLayout &&
              THEME_CHECKED_ACCENT_CLASSES.includes(child.get_style_class_name()))
-            delete child._blurCinnamonData;
+            delete child._cinnaFrostData;
          this._clearThemeSkipMarkers(child);
       }
    }
@@ -5164,18 +4960,6 @@ class BlurPopupMenus extends BlurBase {
    _themeFillsBackground(actor) {
       if (!actor.get_stage())
          return null;
-      // St defers style_changed propagation on unmapped subtrees, so an actor inside a
-      // closed menu can still hold a stale cached St.ThemeNode after a theme switch.
-      // Clear cached theme nodes top-down across unmapped ancestors before reading.
-      if (!actor.is_mapped()) {
-         const unmapped = [];
-         for (let a = actor; a && !a.is_mapped(); a = a.get_parent()) {
-            if (a instanceof St.Widget && a.peek_theme_node())
-               unmapped.push(a);
-         }
-         for (let i = unmapped.length - 1; i >= 0; i--)
-            unmapped[i].style_changed();
-      }
       const node = actor.get_theme_node();
       if (node.get_background_color().alpha > 0)
          return true;
@@ -5187,16 +4971,16 @@ class BlurPopupMenus extends BlurBase {
 
    // Look for Popup menu accent actors
    _findAccentActors(menu, actor) {
-      if (!menu._blurCinnamonAccentActors)
-         menu._blurCinnamonAccentActors = []
+      if (!menu._cinnaFrostAccentActors)
+         menu._cinnaFrostAccentActors = []
       let children = actor.get_children();
       for (let i=0 ; i < children.length ; i++ ) {
          let child = children[i];
-         if (child._blurCinnamonData === undefined) {
+         if (child._cinnaFrostData === undefined) {
             if (child instanceof St.Entry && !(child.get_parent() instanceof St.BoxLayout && child.get_parent().get_parent() instanceof St.ScrollView)) {
                debugMsg( "found new entry accent actor" );
                this._applyActorStyle(child, this._accentColor);
-               menu._blurCinnamonAccentActors.push(child);
+               menu._cinnaFrostAccentActors.push(child);
             } else if (child instanceof St.BoxLayout) {
                let styleClassName = child.get_style_class_name();
                if (styleClassName && THEME_CHECKED_ACCENT_CLASSES.includes(styleClassName)) {
@@ -5206,10 +4990,10 @@ class BlurPopupMenus extends BlurBase {
                   if (themeFilled) {
                      debugMsg( `found new menu accent actor: ${styleClassName}` );
                      this._applyActorStyle(child, this._accentColor);
-                     menu._blurCinnamonAccentActors.push(child);
+                     menu._cinnaFrostAccentActors.push(child);
                   } else if (themeFilled === false) {
                      debugMsg( `theme does not paint ${styleClassName}, skipping accent` );
-                     child._blurCinnamonData = null; // Not interesting for future calls to this function
+                     child._cinnaFrostData = null; // Not interesting for future calls to this function
                   } // else: not on the stage yet, leave it undefined so a later scan checks it again
                }
             } else if (child instanceof St.Table) {
@@ -5217,16 +5001,16 @@ class BlurPopupMenus extends BlurBase {
                if (name && name.indexOf("notification") !== -1) {
                   debugMsg( "found new notification accent actor" );
                   this._applyActorStyle(child, this._accentColor);
-                  menu._blurCinnamonAccentActors.push(child);
+                  menu._cinnaFrostAccentActors.push(child);
                }
             } else if (child instanceof St.ScrollView) {
                let name = child.get_name();
                if (name && name === "menu-search-entry") { // Used by PanelTranslator
                   this._applyActorStyle(child, this._accentColor);
-                  menu._blurCinnamonAccentActors.push(child);
+                  menu._cinnaFrostAccentActors.push(child);
                }
             } else {
-               child._blurCinnamonData = null; // Used to signal that this actor is not an interesting one for future calls to this function
+               child._cinnaFrostData = null; // Used to signal that this actor is not an interesting one for future calls to this function
             }
          }
          this._findAccentActors(menu, child);
@@ -5234,18 +5018,16 @@ class BlurPopupMenus extends BlurBase {
    }
 
    _blurPopupMenu(menu) {
-      if (!menu.blurCinnamonSignalManager) {
-         menu.blurCinnamonSignalManager = new SignalManager.SignalManager(null);
-         menu.blurCinnamonSignalManager.connect(menu, "open-state-changed", Lang.bind(this, this._onOpenStateChanged) );
-         menu.blurCinnamonSignalManager.connect(menu, "menu-animated-closed", Lang.bind(this, this._onClosed) );
-         menu.blurCinnamonSignalManager.connect(menu, "destroy", () => {this._onDestroyed(menu)} );
+      if (!menu._cinnaFrostSignalManager) {
+         menu._cinnaFrostSignalManager = new SignalManager.SignalManager(null);
+         menu.blurCinnamonSignalManager = menu._cinnaFrostSignalManager; // Interop with applets checking blurCinnamonSignalManager
+         menu._cinnaFrostSignalManager.connect(menu, "open-state-changed", Lang.bind(this, this._onOpenStateChanged) );
+         menu._cinnaFrostSignalManager.connect(menu, "menu-animated-closed", Lang.bind(this, this._onClosed) );
+         menu._cinnaFrostSignalManager.connect(menu, "destroy", () => {this._onDestroyed(menu)} );
          const queueReclip = () => this._queueMenuReclip(menu);
-         menu.blurCinnamonSignalManager.connect(menu.actor, "notify::allocation", queueReclip);
-         menu.blurCinnamonSignalManager.connect(menu.actor, "notify::size", queueReclip);
-         menu.blurCinnamonSignalManager.connect(menu.actor, "notify::position", queueReclip);
-         menu.blurCinnamonSignalManager.connect(menu.actor, "notify::x", queueReclip);
-         menu.blurCinnamonSignalManager.connect(menu.actor, "notify::y", queueReclip);
-         menu.blurCinnamonSignalManager.connect(menu.actor, "notify::opacity", () => this._syncMenuOpacity(menu));
+         menu._cinnaFrostSignalManager.connect(menu.actor, "notify::allocation", queueReclip);
+         menu._cinnaFrostSignalManager.connect(menu.actor, "notify::size", queueReclip);
+         menu._cinnaFrostSignalManager.connect(menu.actor, "notify::position", queueReclip);
          this._menus.push(menu);
       }
       debugMsg( "attach complete" );
@@ -5255,24 +5037,21 @@ class BlurPopupMenus extends BlurBase {
       this._cancelAccentActorsScan(menu);
       if (this._currentMenu === menu) {
          this._cancelMenuReclip();
-         this._pendingShow = false;
-         this._background.hide();
-         if (this._viewport) this._viewport.hide();
+         this._clearTargetSignals();
+         for (const slot of this._slots) {
+            this._hideSlot(slot);
+         }
          debugMsg( "blur actor hidden" );
          this._currentMenu = null;
-         // In case we are using Dynamic Blur, destroy it
-         this._destroyDynamicEffect(this._background);
       }
-      menu.blurCinnamonSignalManager.disconnect("queue-relayout", menu.actor);
+      if (menu._cinnaFrostSignalManager)
+         menu._cinnaFrostSignalManager.disconnect("queue-relayout", menu.actor);
       debugMsg( "unblur complete\n" );
    }
 
    updateEffects() {
       this._cancelAccentActorsScan(this._currentMenu);
       this._cancelMenuReclip();
-      this._pendingShow = false;
-      this._lastClipRect = null;
-      this._appliedCornerRadius = null;
       debugMsg("updateEffects for popup menus" );
       this._changeCount++;
 
@@ -5280,32 +5059,57 @@ class BlurPopupMenus extends BlurBase {
       let accentOpacity = settings.popupAccentOpacity;
 
       let wantsViewport = this._wantsViewport(blurType);
-      if (this._viewportMismatch(this._background, blurType, wantsViewport)) {
-         // The shared menu background has to gain or lose its viewport (see
-         // _createBackgroundAndEffects's useViewport), or needs one made for the other kind of blur
-         // (see _viewportMismatch()) - rebuild rather than migrate the actor tree in place, the
-         // same way BlurApplications.updateEffects() rebuilds for the equivalent transition. Corner
-         // radius is rebuilt at the same default-10 the constructor uses - _onOpenStateChanged()
-         // re-derives the real radius from the menu's theme node the next time a menu opens,
-         // exactly as it already does after construction.
-         this._destroyBackgroundAndViewport(this._background, getBackgroundParent());
-         this._background = this._createBackgroundAndEffects(opacity, blendColor, blurType, radius, saturation, grain, getBackgroundParent(), 10, true, true, wantsViewport);
-         this._background._blurCinnamonName = "Menus";
-         this._viewport = this._background._blurCinnamonViewport;
-         if (this._viewport) this._viewport._blurCinnamonName = "Menus";
-      } else if (this._viewport) {
-         this._updateViewportEffects(this._background, this._viewport, opacity, blendColor, blurType, radius, saturation, grain);
-      } else {
-         this._background = this._updateEffects(this._background, opacity, blendColor, blurType, radius, saturation);
+      if (!this._currentMenu && this._slots.length > 1) {
+         while (this._slots.length > 1) {
+            let extra = this._slots.pop();
+            this._destroyDynamicEffect(extra.background);
+            this._destroyBackgroundAndViewport(extra.background, getBackgroundParent());
+         }
       }
-      //this._setClip(this._currentMenu);
-      this._background.hide();
-      if (this._viewport) this._viewport.hide();
+
+      for (let i = 0; i < this._slots.length; i++) {
+         let slot = this._slots[i];
+         if (this._viewportMismatch(slot.background, blurType, wantsViewport)) {
+            // The menu background has to gain or lose its viewport (see
+            // _createBackgroundAndEffects's useViewport), or needs one made for the other kind of blur
+            // (see _viewportMismatch()) - rebuild rather than migrate the actor tree in place, the
+            // same way BlurApplications.updateEffects() rebuilds for the equivalent transition. Corner
+            // radius is rebuilt at the same default-10 the constructor uses - _onOpenStateChanged()
+            // re-derives the real radius from the menu's/card's theme node the next time a menu opens.
+            this._destroyBackgroundAndViewport(slot.background, getBackgroundParent());
+            slot = this._createSlot(opacity, blendColor, blurType, radius, saturation, grain, wantsViewport);
+            this._slots[i] = slot;
+         } else if (slot.viewport) {
+            this._updateViewportEffects(slot.background, slot.viewport, opacity, blendColor, blurType, radius, saturation, grain);
+         } else {
+            slot.background = this._updateEffects(slot.background, opacity, blendColor, blurType, radius, saturation);
+            slot.background._cinnaFrostName = "Menus";
+            slot.background._blurCinnamonName = "Menus";
+            slot.viewport = slot.background._cinnaFrostViewport;
+         }
+         slot.background.hide();
+         if (slot.viewport) slot.viewport.hide();
+      }
+      this._background = this._slots[0].background;
+      this._viewport = this._slots[0].viewport;
 
       // Update the accent dimming color
       this._accentColor = this._getColor( blendColor, accentOpacity );
 
-      if ((isDynamicBlurType(blurType)) && !this._isDynamicEffectActive(this._background)) {
+      if (this._currentMenu && this._currentMenu.isOpen) {
+         let targets = this._getMenuTargets(this._currentMenu);
+         let activeCount = targets.length > 0 ? targets.length : 1;
+         this._ensureSlots(activeCount);
+         for (let i = 0; i < activeCount; i++) {
+            let slot = this._slots[i];
+            slot.background.show();
+            if (slot.viewport) slot.viewport.show();
+            if (isDynamicBlurType(blurType) && !this._isDynamicEffectActive(slot.background)) {
+               this._createDynamicEffect(slot.background);
+            }
+         }
+         this._queueMenuReclip(this._currentMenu);
+      } else if ((isDynamicBlurType(blurType)) && !this._isDynamicEffectActive(this._background)) {
          this._createDynamicEffect(this._background);
       }
 
@@ -5315,7 +5119,9 @@ class BlurPopupMenus extends BlurBase {
          let menus = this._menus;
          if (menus) {
             for (let i=0 ; i < menus.length ; i++) {
-               this._clearMenuAccentState(menus[i]);
+               if (menus[i].box._cinnaFrostData) {
+                  this._restoreMenuStyle(menus[i]);
+               }
             }
          }
       }
@@ -5323,9 +5129,7 @@ class BlurPopupMenus extends BlurBase {
 
    destroy() {
       this._cancelMenuReclip();
-      this._pendingShow = false;
-      this._lastClipRect = null;
-      this._appliedCornerRadius = null;
+      this._clearTargetSignals();
       this._currentMenu = null;
       // Restore monkey patched PopupMenu open & close functions
       debugMsg( "Destroying Popup Menu object" );
@@ -5333,30 +5137,28 @@ class BlurPopupMenus extends BlurBase {
          this._themeContext.disconnect(this._themeChangedId);
          this._themeChangedId = 0;
       }
-      if (this._scaleChangedId) {
-         global.disconnect(this._scaleChangedId);
-         this._scaleChangedId = 0;
-      }
-      if (this._monitorsChangedId) {
-         Main.layoutManager.disconnect(this._monitorsChangedId);
-         this._monitorsChangedId = 0;
-      }
       for (const menu of this._menus)
          this._cancelAccentActorsScan(menu);
       PopupMenu.PopupMenu.prototype.open = this.original_popupmenu_open;
-      this._destroyBackgroundAndViewport(this._background, getBackgroundParent());
-      // Remove all data in the menus associated with blurCinnamon
+      for (const slot of this._slots) {
+         this._destroyDynamicEffect(slot.background);
+         this._destroyBackgroundAndViewport(slot.background, getBackgroundParent());
+      }
+      this._slots = [];
+      this._background = null;
+      this._viewport = null;
+      // Remove all data in the menus associated with CinnaFrost
       let menus = this._menus;
       if (menus) {
          for (let i=0 ; i < menus.length ; i++) {
-            if (menus[i].blurCinnamonSignalManager) {
-               menus[i].blurCinnamonSignalManager.disconnectAllSignals();
-               delete menus[i].blurCinnamonSignalManager;
+            if (menus[i]._cinnaFrostSignalManager) {
+               menus[i]._cinnaFrostSignalManager.disconnectAllSignals();
+               delete menus[i]._cinnaFrostSignalManager;
             }
-            this._clearMenuAccentState(menus[i]);
-            delete menus[i]._blurCinnamonCornerRadius;
-            delete menus[i]._blurCinnamonCornerThemeVersion;
-            delete menus[i]._blurCinnamonCornerScale;
+            delete menus[i].blurCinnamonSignalManager;
+            if (menus[i].box._cinnaFrostData) {
+               this._restoreMenuStyle(menus[i]);
+            }
          }
       }
    }
@@ -5411,7 +5213,7 @@ class BlurDesktop extends BlurBase {
    _getGenericSettings() {
       let genericSettings = super._getGenericSettings();
       if (isLiquidGlassBlurType(genericSettings[2]))
-         genericSettings[2] = BlurType.DualKawase;
+         genericSettings[2] = BlurType.Gaussian;
       return genericSettings;
    }
 
@@ -5425,7 +5227,7 @@ class BlurDesktop extends BlurBase {
       if (blurType === BlurType.Simple)     return Clutter.BlurEffect;
       if (blurType === BlurType.Gaussian)   return GaussianBlur.GaussianBlurEffect;
       if (blurType === BlurType.MonteCarlo) return MonteCarloBlur.MonteCarloBlurEffect;
-      if (blurType === BlurType.DualKawase) return dualKawaseKind();
+      if (blurType === BlurType.DualKawase) return DualKawaseBlur.DualFilteringBlurEffect;
       return null;
    }
 
@@ -5437,8 +5239,8 @@ class BlurDesktop extends BlurBase {
          return new GaussianBlur.GaussianBlurEffect( {radius: this._radius, brightness: 1, width: 0, height: 0, grain: this._grain} );
       if (kind === MonteCarloBlur.MonteCarloBlurEffect)
          return new MonteCarloBlur.MonteCarloBlurEffect( { radius: this._radius, iterations: settings.montecarloIterations, prefer_closer_pixels: settings.montecarloPerferCloserPixels, use_base_pixel: settings.montecarloUseBasePixel, brightness: 1, width: 0, height: 0, grain: this._grain } );
-      if (kind === DualKawaseBlur.DualFilteringBlurEffect || kind === Kawase.PyramidEffect)
-         return new kind({radius: this._radius, brightness: 1, width: 0, height: 0, grain: this._grain});
+      if (kind === DualKawaseBlur.DualFilteringBlurEffect)
+         return new DualKawaseBlur.DualFilteringBlurEffect( { radius: this._radius, brightness: 1, width: 0, height: 0, grain: this._grain } );
       return null;
    }
 
@@ -5520,21 +5322,15 @@ class BlurDesktop extends BlurBase {
       }
       if (this._blurEnabled && !entry.blur) {
          entry.blur = this._createBlurEffect();
-         if (entry.blur) {
-            const hasDesat = entry.desat && target.get_effect(DESAT_EFFECT_NAME) === entry.desat;
-            if (hasDesat)
-               target.remove_effect(entry.desat);
+         if (entry.blur)
             target.add_effect_with_name( BLUR_EFFECT_NAME, entry.blur );
-            if (hasDesat)
-               target.add_effect_with_name( DESAT_EFFECT_NAME, entry.desat );
-         }
          return;
       }
       if (!entry.blur)
          return;
       if (!(entry.blur instanceof Clutter.BlurEffect) && entry.blur.radius != this._radius)
          entry.blur.radius = this._radius;
-      if (entry.blur instanceof EffectPool.EffectBase || entry.blur instanceof Kawase.PyramidEffect)
+      if (entry.blur instanceof EffectPool.EffectBase)
          entry.blur.grain = this._grain;
       if (entry.blur instanceof MonteCarloBlur.MonteCarloBlurEffect) {
          entry.blur.iterations = settings.montecarloIterations;
@@ -5619,45 +5415,29 @@ class BlurDesktop extends BlurBase {
    }
 }
 
-// Inline style appended to notification actors so the theme background doesn't hide the blurred background
-const NOTIFICATION_TRANSPARENT_STYLE = "background-gradient-direction: vertical; background-gradient-start: transparent; " +
-                                       "background-gradient-end: transparent; background: transparent;";
-
 class BlurNotifications extends BlurBase {
    constructor() {
       super();
       this._signalManager = new SignalManager.SignalManager(null);
-      this._reclipStageId = 0;
-      this._reclipWakeId = 0;
-      this._pendingShow = false;
-      this._lastClipRect = null;
-      this._appliedCornerRadius = null;
-      this._cachedCornerRadius = undefined;
-      this._cachedCornerKey = null;
-      this._themeVersion = 0;
-
+      this.animation_time = 0.08; // seconds
       blurNotificationsThis = this; // Make "this" available to monkey patched functions
-      // Monkey patch Notification show and hide-complete so blur follows the entire fade-in/out animation
+      // Monkey patch the Notification show and hide functions
       this.original_showNotification = MessageTray.MessageTray.prototype._showNotification;
       MessageTray.MessageTray.prototype._showNotification = this._showNotification;
-      this.original_hideNotificationCompleted = MessageTray.MessageTray.prototype._hideNotificationCompleted;
-      MessageTray.MessageTray.prototype._hideNotificationCompleted = this._hideNotificationCompleted;
+      this.original_hideNotification = MessageTray.MessageTray.prototype._hideNotification
+      MessageTray.MessageTray.prototype._hideNotification = this._hideNotification;
 
-      // Create the effects and the background actor to apply the effects to (starts hidden)
+      // Create the effects and the background actor to apply to effects to
       let [opacity, blendColor, blurType, radius, saturation, grain] = this._getSettings(settings.notificationOverride);
       this._blurType = blurType;
       let useViewport = this._wantsViewport(blurType);
       this._background = this._createBackgroundAndEffects(opacity, blendColor, blurType, radius, saturation, grain, getBackgroundParent(), 10, true, true, useViewport);
-      this._background._blurCinnamonName = "Notifications";
-      this._viewport = this._background._blurCinnamonViewport;
-      if (this._viewport) this._viewport._blurCinnamonName = "Notifications";
+      this._background._cinnaFrostName = "Notifications";
+      this._viewport = this._background._cinnaFrostViewport;
+      if (this._viewport) this._viewport._cinnaFrostName = "Notifications";
 
       this._activeNotificationData = null;
-
-      this._themeContext = St.ThemeContext.get_for_stage(global.stage);
-      this._themeChangedId = this._themeContext.connect("changed", () => this._onThemeChanged());
-      this._scaleChangedId = global.connect("scale-changed", () => this._onScaleChanged());
-      this._monitorsChangedId = Main.layoutManager.connect("monitors-changed", () => this._onMonitorsChanged());
+      this.updateEffects();
    }
 
    _supportsDynamicBlur() {
@@ -5668,255 +5448,8 @@ class BlurNotifications extends BlurBase {
       return [settings.notificationOpacity, settings.notificationBlendColor, settings.notificationBlurType, settings.notificationRadius, settings.notificationSaturation, settings.notificationGrain];
    }
 
-   _isActorAlive(actor) {
-      return !!actor && !(actor.is_finalized && actor.is_finalized());
-   }
-
-   _cancelNotificationReclip() {
-      if (this._reclipStageId) {
-         global.stage.disconnect(this._reclipStageId);
-         this._reclipStageId = 0;
-      }
-      if (this._reclipWakeId) {
-         Meta.later_remove(this._reclipWakeId);
-         this._reclipWakeId = 0;
-      }
-   }
-
-   _isHiddenByFullscreen(data) {
-      if (!data || data.showFullscreenNotifications)
-         return false;
-      let idx = data.monitorIndex;
-      if (typeof idx !== "number" || idx < 0 || idx >= Main.layoutManager.monitors.length) {
-         const monitor = this._isActorAlive(data.actor) ? Main.layoutManager.findMonitorForActor(data.actor) : null;
-         idx = monitor ? monitor.index : Main.layoutManager.primaryIndex;
-      }
-      if (idx < 0 || idx >= Main.layoutManager.monitors.length)
-         return false;
-      return global.display.get_monitor_in_fullscreen(idx);
-   }
-
-   _syncNotificationOpacity() {
-      const data = this._activeNotificationData;
-      if (!data || !this._background || !this._isActorAlive(data.actor))
-         return;
-      const opacity = (data.actor.visible && !this._isHiddenByFullscreen(data)) ? data.actor.opacity : 0;
-      if (this._viewport) {
-         // Keep the underlying expanded background transparent; only the viewport paints visibly.
-         this._viewport.opacity = opacity;
-         this._background.opacity = 0;
-      } else {
-         this._background.opacity = opacity;
-      }
-   }
-
-   _applyTransparentStyle(actor, originalStyle) {
-      if (!this._isActorAlive(actor))
-         return;
-      let base = originalStyle ?? "";
-      if (base.includes(NOTIFICATION_TRANSPARENT_STYLE)) {
-         if (actor.get_style() !== base)
-            actor.set_style(base);
-         return;
-      }
-      if (base.length > 0 && !base.trimEnd().endsWith(";"))
-         base += ";";
-      const applied = (base.length > 0 ? base + " " : "") + NOTIFICATION_TRANSPARENT_STYLE + " " + themeBorderStyle(this._blurType);
-      if (actor.get_style() !== applied)
-         actor.set_style(applied);
-   }
-
-   _applyNotificationStyles(data) {
-      if (!data) return;
-      if (settings.allowTransparentColorNotifications) {
-         this._applyTransparentStyle(data.actor, data.original_actor_style);
-         this._applyTransparentStyle(data.button, data.original_button_style);
-         this._applyTransparentStyle(data.table, data.original_table_style);
-      } else {
-         this._restoreNotificationStyle();
-      }
-   }
-
-   _updateNotificationCornerRadius(table) {
-      if (!this._isActorAlive(table))
-         return;
-      const scale = global.ui_scale;
-      const cacheKey = `${this._themeVersion}:${scale}:${table.get_name() || ""}:${table.get_style_class_name() || ""}`;
-      let cornerRadius;
-      if (this._cachedCornerKey === cacheKey && this._cachedCornerRadius !== undefined) {
-         cornerRadius = this._cachedCornerRadius;
-      } else {
-         cornerRadius = 0;
-         let themeNode = table.get_theme_node();
-         if (themeNode) {
-            // We are assuming that all corners have the same radius, hope that is true.
-            cornerRadius = themeNode.get_border_radius(St.Corner.TOPLEFT) / scale;
-         }
-         if (table.get_stage()) {
-            this._cachedCornerKey = cacheKey;
-            this._cachedCornerRadius = cornerRadius;
-         }
-      }
-      if (this._appliedCornerRadius !== cornerRadius) {
-         this._appliedCornerRadius = cornerRadius;
-         this._updateViewportCornerRadius(this._background, this._viewport, cornerRadius, true, true);
-         // A newly created or updated corner effect needs its clip rect refreshed in _setNotificationClip().
-         this._lastClipRect = null;
-      }
-   }
-
-   _setNotificationClip(data) {
-      const reclipStageId = this._reclipStageId;
-      if (!data || data !== this._activeNotificationData)
-         return false;
-      const {actor, table} = data;
-      if (!this._isActorAlive(actor) || !this._isActorAlive(table))
-         return false;
-      if (!actor.visible) {
-         this._background.hide();
-         if (this._viewport) this._viewport.hide();
-         return true;
-      }
-
-      // Completing pending layout can trigger MessageTray's bottomPositionSignal (queue-redraw)
-      // which updates _notificationBin.y and invalidates the allocation again. Loop briefly so
-      // the settled allocation is clipped in this same frame.
-      let box = null;
-      for (let pass = 0; pass < 3; pass++) {
-         box = Cinnamon.util_get_transformed_allocation(actor);
-         if (data !== this._activeNotificationData || reclipStageId !== this._reclipStageId ||
-             !this._isActorAlive(actor) || !this._isActorAlive(table) || !actor.visible)
-            return false;
-         if (actor.has_allocation())
-            break;
-      }
-      const width = box.x2 - box.x1;
-      const height = box.y2 - box.y1;
-      if (![box.x1, box.y1, width, height].every(Number.isFinite) || width <= 0 || height <= 0)
-         return false;
-
-      let left = 0, right = 0, top = 0, bottom = 0;
-      const themeNode = table.get_theme_node();
-      if (themeNode) {
-         left   = themeNode.get_margin(St.Side.LEFT);
-         right  = themeNode.get_margin(St.Side.RIGHT);
-         top    = themeNode.get_margin(St.Side.TOP);
-         bottom = themeNode.get_margin(St.Side.BOTTOM);
-      }
-      const x = box.x1 + left;
-      const y = box.y1 + top;
-      const w = width - (left + right);
-      const h = height - (top + bottom);
-      if (w <= 0 || h <= 0)
-         return false;
-
-      const prev = this._lastClipRect;
-      if (prev && prev[0] === x && prev[1] === y && prev[2] === w && prev[3] === h)
-         return true;
-      this._lastClipRect = [x, y, w, h];
-      this._applyBackgroundClip(this._background, this._viewport, x, y, w, h);
-      return true;
-   }
-
-   _queueNotificationReclip(wakeStage = false) {
-      const data = this._activeNotificationData;
-      if (!data)
-         return;
-
-      if (!this._reclipStageId) {
-         let stageId = 0;
-         const isCurrent = () => this._activeNotificationData === data && this._reclipStageId === stageId;
-         // Run on stage "before-update" (after timelines and before Clutter's stage relayout/paint)
-         // so initial positioning (including bottom-notifications), multi-line reflows, and hide
-         // slides stay frame-locked without mutating geometry during allocation or paint.
-         stageId = global.stage.connect("before-update", () => {
-            if (!isCurrent()) return;
-            if (this._reclipWakeId) {
-               Meta.later_remove(this._reclipWakeId);
-               this._reclipWakeId = 0;
-            }
-            try {
-               const actor = data.actor;
-               if (!this._isActorAlive(actor) || !this._isActorAlive(data.table)) {
-                  this._unblurNotification(true);
-                  return;
-               }
-               if (!actor.visible) {
-                  this._pendingShow = false;
-                  this._background.hide();
-                  if (this._viewport) this._viewport.hide();
-                  if (isCurrent()) {
-                     global.stage.disconnect(stageId);
-                     this._reclipStageId = 0;
-                  }
-                  return;
-               }
-               if (!actor.get_stage() || !actor.is_mapped())
-                  return;
-
-               const ready = this._setNotificationClip(data);
-               if (!isCurrent()) return;
-               if (!ready) return;
-
-               if (this._pendingShow) {
-                  this._pendingShow = false;
-                  if (!this._isHiddenByFullscreen(data)) {
-                     this._syncNotificationOpacity();
-                     const alreadyDynamic = this._isDynamicEffectActive(this._background);
-                     if (!this._background.mapped && alreadyDynamic && this._background._blurCinnamonRecloneId) {
-                        Mainloop.source_remove(this._background._blurCinnamonRecloneId);
-                        this._background._blurCinnamonRecloneId = 0;
-                     }
-                     this._background.show();
-                     if (this._viewport) this._viewport.show();
-                     if (isDynamicBlurType(this._blurType) && !alreadyDynamic) {
-                        this._createDynamicEffect(this._background);
-                     }
-                  } else {
-                     this._background.hide();
-                     if (this._viewport) this._viewport.hide();
-                  }
-               }
-
-               // Flush any pending clone update before this frame paints instead of waiting for an idle.
-               const background = this._background;
-               if (cloneManager && background._blurCinnamonWinClones && background._blurCinnamonRecloneId) {
-                  Mainloop.source_remove(background._blurCinnamonRecloneId);
-                  background._blurCinnamonRecloneId = 0;
-                  cloneManager.backgroundClipChangedNow(background);
-               }
-               if (!isCurrent()) return;
-               global.stage.disconnect(stageId);
-               this._reclipStageId = 0;
-            } catch (error) {
-               if (isCurrent()) {
-                  global.stage.disconnect(stageId);
-                  this._reclipStageId = 0;
-                  this._pendingShow = false;
-                  this._lastClipRect = null;
-                  this._background.hide();
-                  if (this._viewport) this._viewport.hide();
-               }
-               global.logError(error);
-            }
-         });
-         this._reclipStageId = stageId;
-      }
-
-      if (wakeStage && !this._reclipWakeId) {
-         this._reclipWakeId = Meta.later_add(Meta.LaterType.BEFORE_REDRAW, () => {
-            this._reclipWakeId = 0;
-            return false;
-         });
-      }
-   }
-
    updateEffects() {
-      this._cancelNotificationReclip();
-      this._lastClipRect = null;
-      this._appliedCornerRadius = null;
-      this._cachedCornerRadius = undefined;
-      this._cachedCornerKey = null;
+      this._cancelShowTimeout()
 
       let [opacity, blendColor, blurType, radius, saturation, grain] = this._getSettings(settings.notificationOverride);
 
@@ -5932,226 +5465,189 @@ class BlurNotifications extends BlurBase {
          // already did after construction.
          this._destroyBackgroundAndViewport(this._background, getBackgroundParent());
          this._background = this._createBackgroundAndEffects(opacity, blendColor, blurType, radius, saturation, grain, getBackgroundParent(), 10, true, true, wantsViewport);
-         this._background._blurCinnamonName = "Notifications";
-         this._viewport = this._background._blurCinnamonViewport;
-         if (this._viewport) this._viewport._blurCinnamonName = "Notifications";
+         this._background._cinnaFrostName = "Notifications";
+         this._viewport = this._background._cinnaFrostViewport;
+         if (this._viewport) this._viewport._cinnaFrostName = "Notifications";
       } else if (this._viewport) {
          this._updateViewportEffects(this._background, this._viewport, opacity, blendColor, blurType, radius, saturation, grain);
       } else {
          this._background = this._updateEffects(this._background, opacity, blendColor, blurType, radius, saturation);
-         this._background._blurCinnamonName = "Notifications";
       }
 
-      const data = this._activeNotificationData;
-      if (data && this._isActorAlive(data.actor) && this._isActorAlive(data.table)) {
-         this._updateNotificationCornerRadius(data.table);
-         this._applyNotificationStyles(data);
-         this._pendingShow = true;
-         this._queueNotificationReclip(true);
+      if (this._activeNotificationData) {
+        let {actor, button, table} = this._activeNotificationData;
+
+         let themeNode = table.get_theme_node();
+         if (themeNode) {
+            // We are assuming that all corners have the same radius, hope that is true.
+            let radius = themeNode.get_border_radius(St.Corner.TOPLEFT);
+            this._updateViewportCornerRadius(this._background, this._viewport, (radius/*+6*/)/global.ui_scale, true, true);
+         }
+         if (settings.allowTransparentColorNotifications) {
+            actor.set_style( /*"border-radius: 0px;*/ "background-gradient-direction: vertical; background-gradient-start: transparent; " +
+                             "background-gradient-end: transparent; background: transparent;" );
+            button.set_style( /*"border-radius: 0px;*/ "background-gradient-direction: vertical; background-gradient-start: transparent; " +
+                             "background-gradient-end: transparent; background: transparent;" );
+            table.set_style( /*"border-radius: 0px;*/ "background-gradient-direction: vertical; background-gradient-start: transparent; " +
+                             "background-gradient-end: transparent; background: transparent;" );
+         } else {
+            actor.set_style( this._activeNotificationData.original_actor_style );
+            button.set_style( this._activeNotificationData.original_button_style );
+            table.set_style( this._activeNotificationData.original_table_style );
+         }
+         this._setClip(actor, this._background, table, this._viewport);
+         this._fullscreen_changed()
+         if ((isDynamicBlurType(this._blurType)) && !this._isDynamicEffectActive(this._background)) {
+            this._createDynamicEffect(this._background);
+         }
       } else {
-         if (data)
-            this._unblurNotification(true);
-         this._pendingShow = false;
-         this._background.hide();
+         this._background.hide()
          if (this._viewport) this._viewport.hide();
       }
    }
 
    _showNotification() {
-      // Call the original function then setup the blur effect on _notificationBin
+      // Call the original function then call the function to setup the effect
       blurNotificationsThis.original_showNotification.call(this);
-      const allowFullscreen = Boolean(this._showFullscreenNotifications) ||
-         this._notification?.urgency === MessageTray.Urgency.CRITICAL;
-      const monitorIndex = (this._monitor && typeof this._monitor.index === "number") ? this._monitor.index : -1;
-      blurNotificationsThis._blurNotification.call(blurNotificationsThis, this._notificationBin, allowFullscreen, monitorIndex);
+      const allowFullscreen = this._showFullscreenNotifications || this._notification?.urgency === MessageTray.Urgency.CRITICAL;
+      blurNotificationsThis._blurNotification.call(blurNotificationsThis, this._notificationBin, allowFullscreen);
    }
 
-   _hideNotificationCompleted() {
-      // Restore notification styles before Cinnamon hands the actor to the notifications applet or destroys it.
-      blurNotificationsThis._unblurNotification(false);
-      blurNotificationsThis.original_hideNotificationCompleted.call(this);
-   }
-
-   _restoreNotificationStyle(skipChildActors = false) {
+   _restoreNotificationStyle() {
       const data = this._activeNotificationData;
       if (!data) return;
-      if (this._isActorAlive(data.actor))
-         data.actor.set_style(data.original_actor_style);
-      if (!skipChildActors) {
-         if (this._isActorAlive(data.button))
-            data.button.set_style(data.original_button_style);
-         if (this._isActorAlive(data.table))
-            data.table.set_style(data.original_table_style);
-      }
+      data.actor.set_style(data.original_actor_style);
+      data.button.set_style(data.original_button_style);
+      data.table.set_style(data.original_table_style);
    }
 
-   _unblurNotification(skipChildActors = false) {
-      this._cancelNotificationReclip();
-      this._pendingShow = false;
-      this._destroyDynamicEffect(this._background);
-      this._restoreNotificationStyle(skipChildActors);
-      this._activeNotificationData = null;
+   _blurNotification(actor, showFullscreenNotifications) {
+      this._cancelShowTimeout();
       this._signalManager.disconnectAllSignals();
-      this._background.hide();
-      if (this._viewport) this._viewport.hide();
-   }
+      let blendColor = (settings.notificationOverride) ? settings.notificationBlendColor : settings.blendColor;
+      let opacity = (settings.notificationOverride) ? settings.notificationOpacity : settings.opacity;
 
-   _blurNotification(actor, showFullscreenNotifications, monitorIndex = -1) {
-      this._cancelNotificationReclip();
-      this._signalManager.disconnectAllSignals();
+      let button = actor.get_child();
+      let table = button.get_child();
+      //log( `Bluring the notification bin actor: ${actor}` );
+      //log( `   button ${actor.get_child()}` );
+      //log( `   table  ${actor.get_child().get_child()}` );
+      //this._printActor(actor);
+      //this._printActor(button);
+      //this._printActor(table);
 
-      const button = this._isActorAlive(actor) ? actor.get_child() : null;
-      const table = this._isActorAlive(button) ? button.get_child() : null;
-      if (!button || !table) {
-         this._unblurNotification(true);
-         return;
-      }
-
-      // Save the current settings so we can restore them cleanly when the notification closes
-      const prevData = this._activeNotificationData;
-      if (!prevData || prevData.actor !== actor || prevData.button !== button || prevData.table !== table) {
-         this._restoreNotificationStyle();
-         this._activeNotificationData = {
-            actor, button, table, showFullscreenNotifications, monitorIndex,
-            original_actor_style: actor.get_style(),
-            original_button_style: button.get_style(),
-            original_table_style: table.get_style()
-         };
-      } else {
-         prevData.showFullscreenNotifications = showFullscreenNotifications;
-         prevData.monitorIndex = monitorIndex;
-      }
 
       if (actor.visible) {
-         this._updateNotificationCornerRadius(table);
-         this._applyNotificationStyles(this._activeNotificationData);
-      }
-
-      // Keep background/viewport hidden until before-update computes the settled clip rect
-      // (avoiding wrong pre-layout bottom-notification geometry and duplicate dynamic cloning).
-      if (this._background.visible) this._background.hide();
-      if (this._viewport && this._viewport.visible) this._viewport.hide();
-      this._pendingShow = true;
-
-      const queueReclip = () => this._queueNotificationReclip();
-      this._signalManager.connect(actor, "notify::allocation", queueReclip);
-      this._signalManager.connect(actor, "notify::size", queueReclip);
-      this._signalManager.connect(actor, "notify::position", queueReclip);
-      this._signalManager.connect(actor, "notify::x", queueReclip);
-      this._signalManager.connect(actor, "notify::y", queueReclip);
-      this._signalManager.connect(actor, "queue-relayout", queueReclip);
-      this._signalManager.connect(actor, "notify::opacity", () => this._syncNotificationOpacity());
-      this._signalManager.connect(actor, "notify::visible", () => {
-         if (!actor.visible) {
-            this._pendingShow = false;
-            this._background.hide();
-            if (this._viewport) this._viewport.hide();
-         } else {
-            this._syncNotificationOpacity();
-            this._queueNotificationReclip(true);
+         let themeNode = table.get_theme_node();
+         if (themeNode) {
+            // We are assuming that all corners have the same radius, hope that is true.
+            let radius = themeNode.get_border_radius(St.Corner.TOPLEFT);
+            this._updateViewportCornerRadius(this._background, this._viewport, (radius/*+6*/)/global.ui_scale, true, true);
          }
-      });
-      // Clicking or dismissing a notification destroys button immediately while _notificationBin
-      // finishes an empty hide tween; tear down the blur right away so no ghost blur lingers.
-      this._signalManager.connect(button, "destroy", () => {
-         if (this._activeNotificationData && this._activeNotificationData.button === button)
-            this._unblurNotification(true);
-      });
+
+         // Save the current settings so we can restore it if need be
+         const data = this._activeNotificationData;
+         if (!data || data.actor !== actor || data.button !== button || data.table !== table) {
+            this._restoreNotificationStyle();
+            this._activeNotificationData = {
+               actor, button, table, showFullscreenNotifications,
+               original_actor_style: actor.get_style(),
+               original_button_style: button.get_style(),
+               original_table_style: table.get_style()
+            };
+         }
+         this._activeNotificationData.showFullscreenNotifications = showFullscreenNotifications;
+
+         if (settings.allowTransparentColorNotifications) {
+            actor.set_style( /*"border-radius: 0px;*/ "background-gradient-direction: vertical; background-gradient-start: transparent; " +
+                             "background-gradient-end: transparent; background: transparent;" );
+            button.set_style( /*"border-radius: 0px;*/ "background-gradient-direction: vertical; background-gradient-start: transparent; " +
+                             "background-gradient-end: transparent; background: transparent;" );
+            table.set_style( /*"border-radius: 0px;*/ "background-gradient-direction: vertical; background-gradient-start: transparent; " +
+                             "background-gradient-end: transparent; background: transparent;" );
+         }
+      }
+      // Resize the background to match the size of the notification window
+      this._setClip(actor, this._background, table, this._viewport);
+      // If Dynamic Blurring is enabled, create a workspace clone and add the clone to the background
+      if (isDynamicBlurType(this._blurType)) {
+         this._createDynamicEffect(this._background);
+      }
+      // The notification window size can change after being shown, so we need to adjust the background when that happens
+      connectDeferredClip(this._signalManager, actor, () => this._setClip(actor, this._background, table, this._viewport) );
       if (!showFullscreenNotifications) {
          this._signalManager.connect(global.display, "in-fullscreen-changed", this._fullscreen_changed, this);
       }
-
-      this._queueNotificationReclip(true);
+      let monitor = Main.layoutManager.findMonitorForActor(this._background);
+      let idx = Main.layoutManager.monitors.indexOf(monitor);
+      if (showFullscreenNotifications || !global.display.get_monitor_in_fullscreen(idx)) {
+         // Delay showing the blurred background until the notification tween is well underway
+         const background = this._background;
+         const activeData = this._activeNotificationData;
+         this._showTimeoutId = Mainloop.timeout_add(this.animation_time * 1000, () => {
+            this._showTimeoutId = 0;
+            if (!activeData || this._activeNotificationData !== activeData ||
+                this._background !== background || !actor.visible)
+               return false;
+            const monitor = Main.layoutManager.findMonitorForActor(background);
+            const idx = Main.layoutManager.monitors.indexOf(monitor);
+            if (showFullscreenNotifications || !global.display.get_monitor_in_fullscreen(idx)) {
+               background.show();
+               if (this._viewport) this._viewport.show();
+            }
+            return false;
+         });
+      }
    }
 
    _fullscreen_changed() {
       const data = this._activeNotificationData;
-      if (!data || !this._isActorAlive(data.actor) || !data.actor.visible) {
-         this._background.hide();
-         if (this._viewport) this._viewport.hide();
-         return;
+      let shouldShow = false;
+      if (data && data.actor.visible) {
+         const monitor = Main.layoutManager.findMonitorForActor(this._background);
+         const idx = Main.layoutManager.monitors.indexOf(monitor);
+         shouldShow = data.showFullscreenNotifications ||
+            !global.display.get_monitor_in_fullscreen(idx);
       }
-      if (this._pendingShow)
-         return;
-      if (!this._isHiddenByFullscreen(data)) {
-         this._syncNotificationOpacity();
-         const alreadyDynamic = this._isDynamicEffectActive(this._background);
-         if (!this._background.mapped && alreadyDynamic && this._background._blurCinnamonRecloneId) {
-            Mainloop.source_remove(this._background._blurCinnamonRecloneId);
-            this._background._blurCinnamonRecloneId = 0;
-         }
+      if (shouldShow) {
          this._background.show();
          if (this._viewport) this._viewport.show();
-         if (isDynamicBlurType(this._blurType) && !alreadyDynamic) {
-            this._createDynamicEffect(this._background);
-         }
       } else {
          this._background.hide();
          if (this._viewport) this._viewport.hide();
       }
    }
 
-   _onThemeChanged() {
-      this._themeVersion++;
-      this._appliedCornerRadius = null;
-      this._cachedCornerRadius = undefined;
-      this._cachedCornerKey = null;
-      this._lastClipRect = null;
-      const data = this._activeNotificationData;
-      if (data && this._isActorAlive(data.table) && this._isActorAlive(data.actor) && data.actor.visible) {
-         this._updateNotificationCornerRadius(data.table);
-         this._queueNotificationReclip(true);
-      }
+   _hideNotification() {
+      blurNotificationsThis._destroyDynamicEffect(blurNotificationsThis._background);
+      blurNotificationsThis._cancelShowTimeout();
+      blurNotificationsThis._restoreNotificationStyle();
+      blurNotificationsThis._activeNotificationData = null;
+      blurNotificationsThis._signalManager.disconnectAllSignals();
+      blurNotificationsThis._background.hide();
+      if (blurNotificationsThis._viewport) blurNotificationsThis._viewport.hide();
+      blurNotificationsThis.original_hideNotification.call(this);
    }
 
-   _onScaleChanged() {
-      this._appliedCornerRadius = null;
-      this._cachedCornerRadius = undefined;
-      this._cachedCornerKey = null;
-      this._lastClipRect = null;
-      const data = this._activeNotificationData;
-      if (data && this._isActorAlive(data.table) && this._isActorAlive(data.actor) && data.actor.visible) {
-         this._updateNotificationCornerRadius(data.table);
-         this._queueNotificationReclip(true);
-      }
-   }
-
-   _onMonitorsChanged() {
-      this._lastClipRect = null;
-      const data = this._activeNotificationData;
-      if (data) {
-         data.monitorIndex = -1;
-         if (this._isActorAlive(data.actor) && data.actor.visible) {
-            this._fullscreen_changed();
-            this._queueNotificationReclip(true);
-         }
+   _cancelShowTimeout() {
+      if (this._showTimeoutId) {
+         Mainloop.source_remove(this._showTimeoutId);
+         this._showTimeoutId = 0;
       }
    }
 
    destroy() {
-      // If there is an active notification, restore its original visual settings
-      this._unblurNotification(false);
-      this._lastClipRect = null;
-      this._appliedCornerRadius = null;
-      this._cachedCornerRadius = undefined;
-      this._cachedCornerKey = null;
-
-      if (this._themeChangedId) {
-         this._themeContext.disconnect(this._themeChangedId);
-         this._themeChangedId = 0;
-      }
-      if (this._scaleChangedId) {
-         global.disconnect(this._scaleChangedId);
-         this._scaleChangedId = 0;
-      }
-      if (this._monitorsChangedId) {
-         Main.layoutManager.disconnect(this._monitorsChangedId);
-         this._monitorsChangedId = 0;
-      }
+      // If there is an active notification, then restore it's original visual settings
+      this._cancelShowTimeout();
+      this._restoreNotificationStyle();
+      this._activeNotificationData = null;
+      this._signalManager.disconnectAllSignals();
+      this._background.hide();
+      if (this._viewport) this._viewport.hide();
 
       // Restore monkey patched functions and destroy the _background
       MessageTray.MessageTray.prototype._showNotification = this.original_showNotification;
-      MessageTray.MessageTray.prototype._hideNotificationCompleted = this.original_hideNotificationCompleted;
+      MessageTray.MessageTray.prototype._hideNotification = this.original_hideNotification;
       this._destroyBackgroundAndViewport(this._background, getBackgroundParent());
       if (blurNotificationsThis === this) blurNotificationsThis = null;
    }
@@ -6173,9 +5669,9 @@ class BlurTooltips extends BlurBase {
       let [opacity, blendColor, blurType, radius, saturation, grain] = this._getSettings(settings.tooltipsOverride);
       let useViewport = this._wantsViewport(blurType);
       this._background = this._createBackgroundAndEffects(opacity, blendColor, blurType, radius, saturation, grain, getBackgroundParent(), 10, true, true, useViewport);
-      this._background._blurCinnamonName = "Tooltips";
-      this._viewport = this._background._blurCinnamonViewport;
-      if (this._viewport) this._viewport._blurCinnamonName = "Tooltips";
+      this._background._cinnaFrostName = "Tooltips";
+      this._viewport = this._background._cinnaFrostViewport;
+      if (this._viewport) this._viewport._cinnaFrostName = "Tooltips";
    }
 
    _supportsDynamicBlur() {
@@ -6200,9 +5696,9 @@ class BlurTooltips extends BlurBase {
       if (this._viewportMismatch(this._background, blurType, wantsViewport)) {
          this._destroyBackgroundAndViewport(this._background, getBackgroundParent());
          this._background = this._createBackgroundAndEffects(opacity, blendColor, blurType, radius, saturation, grain, getBackgroundParent(), 10, true, true, wantsViewport);
-         this._background._blurCinnamonName = "Tooltips";
-         this._viewport = this._background._blurCinnamonViewport;
-         if (this._viewport) this._viewport._blurCinnamonName = "Tooltips";
+         this._background._cinnaFrostName = "Tooltips";
+         this._viewport = this._background._cinnaFrostViewport;
+         if (this._viewport) this._viewport._cinnaFrostName = "Tooltips";
       } else if (this._viewport) {
          this._updateViewportEffects(this._background, this._viewport, opacity, blendColor, blurType, radius, saturation, grain);
       } else {
@@ -6223,7 +5719,7 @@ class BlurTooltips extends BlurBase {
          if (settings.allowTransparentColorTooltips) {
             actor.set_style(
                "background-gradient-direction: vertical; background-gradient-start: transparent; " +
-               "background-gradient-end: transparent;    background: transparent; " + themeBorderStyle(blurType)
+               "background-gradient-end: transparent;    background: transparent;"
             );
          }
 
@@ -6331,7 +5827,7 @@ class BlurTooltips extends BlurBase {
             background.show();
             if (viewport) viewport.show();
             if (isDynamicBlurType(blurType))
-               cloneWindowsForBackgroundNow(background, background._blurCinnamonDesktopOnly);
+               cloneWindowsForBackgroundNow(background, background._cinnaFrostDesktopOnly);
             if (!isCurrent()) return false;
 
             if (!this._tooltipReady) {
@@ -6419,7 +5915,7 @@ class BlurApplications extends BlurBase {
          return;
       }
       let compositor = (window) ? window.get_compositor_private() : null;
-      if (compositor && compositor._blurCinnamonDataWindow) {
+      if (compositor && compositor._cinnaFrostDataWindow) {
          let compizMitigation = settings.settings.getValue("windows-compiz-mitigation");
          if (compizMitigation) {
             let effect = compositor.get_effect('wobbly-compiz-effect');
@@ -6454,9 +5950,9 @@ class BlurApplications extends BlurBase {
    // Blur metaWindow once it has a wm_class. Handlers use the emitting MetaWindow argument rather than
    // closing over metaWindow, so neither holds a JS reference back to the object it's connected to.
    _waitForWmClass(metaWindow) {
-      if (metaWindow._blurCinnamonWmClassId)
+      if (metaWindow._cinnaFrostWmClassId)
          return;
-      metaWindow._blurCinnamonWmClassId = metaWindow.connect("notify::wm-class", (self) => {
+      metaWindow._cinnaFrostWmClassId = metaWindow.connect("notify::wm-class", (self) => {
          if (!self.get_wm_class())
             return;
          this._cancelWaitForWmClass(self);
@@ -6467,7 +5963,7 @@ class BlurApplications extends BlurBase {
             return false;
          });
       });
-      metaWindow._blurCinnamonUnmanagedId = metaWindow.connect("unmanaged", (self) => this._cancelWaitForWmClass(self));
+      metaWindow._cinnaFrostUnmanagedId = metaWindow.connect("unmanaged", (self) => this._cancelWaitForWmClass(self));
       this._windowsWaitingForWmClass.push(metaWindow);
    }
 
@@ -6475,10 +5971,10 @@ class BlurApplications extends BlurBase {
    // _blurWindow() does nothing for the window while it waits.
    _waitForFirstFrame(display, metaWindow) {
       let compositor = metaWindow.get_compositor_private();
-      if (!compositor || compositor._blurCinnamonWaiting)
+      if (!compositor || compositor._cinnaFrostWaiting)
          return;
       let waiting = { compositor: compositor, frameId: 0, destroyId: 0, timeoutId: 0 };
-      compositor._blurCinnamonWaiting = waiting;
+      compositor._cinnaFrostWaiting = waiting;
       this._firstFrameWaits.add(waiting);
       // window-added may have come first and blurred it already. Nothing has been drawn yet, so
       // take that back until there is something to draw.
@@ -6507,16 +6003,16 @@ class BlurApplications extends BlurBase {
          compositor.disconnect(waiting.destroyId);
       if (waiting.timeoutId)
          GLib.source_remove(waiting.timeoutId);
-      compositor._blurCinnamonWaiting = undefined;
+      compositor._cinnaFrostWaiting = undefined;
    }
 
    _cancelWaitForWmClass(metaWindow) {
-      if (!metaWindow._blurCinnamonWmClassId)
+      if (!metaWindow._cinnaFrostWmClassId)
          return;
-      metaWindow.disconnect(metaWindow._blurCinnamonWmClassId);
-      metaWindow.disconnect(metaWindow._blurCinnamonUnmanagedId);
-      delete metaWindow._blurCinnamonWmClassId;
-      delete metaWindow._blurCinnamonUnmanagedId;
+      metaWindow.disconnect(metaWindow._cinnaFrostWmClassId);
+      metaWindow.disconnect(metaWindow._cinnaFrostUnmanagedId);
+      delete metaWindow._cinnaFrostWmClassId;
+      delete metaWindow._cinnaFrostUnmanagedId;
       let idx = this._windowsWaitingForWmClass.indexOf(metaWindow);
       if (idx !== -1)
          this._windowsWaitingForWmClass.splice(idx, 1);
@@ -6542,7 +6038,7 @@ class BlurApplications extends BlurBase {
       let compositor = metaWindow.get_compositor_private();
       // Nothing to blur yet, already blurred (e.g. the wm_class wait and a settings change both got here),
       // or still waiting for the window's first frame (see _waitForFirstFrame())
-      if (!compositor || compositor._blurCinnamonDataWindow || compositor._blurCinnamonWaiting)
+      if (!compositor || compositor._cinnaFrostDataWindow || compositor._cinnaFrostWaiting)
          return;
 
       // Get the effect setting that should apply to Application windows
@@ -6581,12 +6077,12 @@ class BlurApplications extends BlurBase {
                compositor.insert_child_at_index(bg, 0);
                if (vp) compositor.insert_child_at_index(vp, 1);
             });
-         background._blurCinnamonName = "Window";
-         let viewport = background._blurCinnamonViewport;
-         if (viewport) viewport._blurCinnamonName = "Window";
+         background._cinnaFrostName = "Window";
+         let viewport = background._cinnaFrostViewport;
+         if (viewport) viewport._cinnaFrostName = "Window";
 
          // Add blur data to the compositor while blurring is in effect
-         compositor._blurCinnamonDataWindow = { effectThis: this, background: background, viewport: viewport, metaWindow: metaWindow, signalManager: signalManager, titlebarsOnly: titlebarsOnly };
+         compositor._cinnaFrostDataWindow = { effectThis: this, background: background, viewport: viewport, metaWindow: metaWindow, signalManager: signalManager, titlebarsOnly: titlebarsOnly };
 
          // Setup the window opacity, and follow the window's maximized/fullscreen state so the
          // "windows-opaque-maximized" option can make it opaque while it's maximized or fullscreen.
@@ -6646,7 +6142,7 @@ class BlurApplications extends BlurBase {
    // and gets its configured opacity back once it is neither.
    _applyWindowOpacity(metaWindow, window_opacity) {
       let compositor = metaWindow.get_compositor_private();
-      let data = compositor ? compositor._blurCinnamonDataWindow : null;
+      let data = compositor ? compositor._cinnaFrostDataWindow : null;
       if (window_opacity === undefined)
          window_opacity = data ? data.windowOpacity : 100;
       if (!window_opacity || window_opacity < 10 || window_opacity > 100 )
@@ -6785,7 +6281,7 @@ class BlurApplications extends BlurBase {
          if (!windows.includes(metaWindow))
             continue;
          let compositor = metaWindow.get_compositor_private();
-         if (!compositor || !compositor._blurCinnamonDataWindow)
+         if (!compositor || !compositor._cinnaFrostDataWindow)
             continue;
          let [enabled, , , , , , , , corner_radius, top, bottom] = this._getSettings(metaWindow);
          if (enabled)
@@ -6796,7 +6292,7 @@ class BlurApplications extends BlurBase {
    // Apply a corner radius to a blurred window and re-sync its clip (a newly created corner effect
    // needs its clip set, and a viewport's margin may have changed)
    _updateWindowCorners(compositor, corner_radius, top, bottom) {
-      let data = compositor._blurCinnamonDataWindow;
+      let data = compositor._cinnaFrostDataWindow;
       if (!data)
          return;
       let effectsActor = data.viewport || data.background;
@@ -6825,12 +6321,12 @@ class BlurApplications extends BlurBase {
    // It is queued when a transition of the actor's x or y may begin, and once queued it runs on every
    // frame of one, for the same reason as CloneManager._queueAllocationChanged().
    _queueSetClip(compositor) {
-      let data = compositor._blurCinnamonDataWindow;
+      let data = compositor._cinnaFrostDataWindow;
       if (!data || data.setClipLaterId)
          return;
       data.setClipLaterId = Meta.later_add(Meta.LaterType.BEFORE_REDRAW, () => {
          data.setClipLaterId = 0;
-         if (compositor._blurCinnamonDataWindow === data) {
+         if (compositor._cinnaFrostDataWindow === data) {
             this._setClip(compositor, false, true);
             if (compositor.get_transition("x") || compositor.get_transition("y"))
                this._queueSetClip(compositor);
@@ -6844,7 +6340,7 @@ class BlurApplications extends BlurBase {
    // none of our actors, so it can be called inside the stage relayout. A title bar whose height can't
    // be determined gives a height of 0, and _setClip() hides the blur then.
    _updateRect(compositor) {
-      let data = compositor._blurCinnamonDataWindow;
+      let data = compositor._cinnaFrostDataWindow;
       if (!data)
          return;
       let rect = _frameInActorCoordinates(data.metaWindow, compositor, data.rect);
@@ -6875,8 +6371,8 @@ class BlurApplications extends BlurBase {
    // uses is held off for as long as an animation keeps drawing frames, so a window's blur, which now
    // stays on while the window animates (i.e. unminimize), would show the bare wallpaper until then.
    _setClip(compositor, showNow = false, fromLater = false) {
-      if (compositor._blurCinnamonDataWindow) {
-         let data = compositor._blurCinnamonDataWindow;
+      if (compositor._cinnaFrostDataWindow) {
+         let data = compositor._cinnaFrostDataWindow;
          this._updateRect(compositor);
          let rect = data.rect;
          if (rect.height <= 0) {
@@ -6902,7 +6398,7 @@ class BlurApplications extends BlurBase {
                // actor reads its allocation, which re-enters the relayout and drops the window group's queued
                // one, so the window being shown stays invisible (i.e. Guake after F12)
                Meta.later_add(Meta.LaterType.BEFORE_REDRAW, () => {
-                  if (compositor._blurCinnamonDataWindow === data)
+                  if (compositor._cinnaFrostDataWindow === data)
                      this._setClip(compositor, true, true);
                   return false;
                });
@@ -6935,12 +6431,11 @@ class BlurApplications extends BlurBase {
             // by the blur's sampling margin (see getViewportMargin()) - so the blur always has real,
             // correctly cloned content to sample right up to the visible edge. This is also the rect
             // CloneManager uses to decide which windows to clone (see getBackgroundClip()).
-            data.viewport._blurCinnamonSamplingRect = [rect.x, rect.y, rect.width, rect.height];
+            data.viewport._cinnaFrostSamplingRect = [rect.x, rect.y, rect.width, rect.height];
 
+            let margin = getViewportMargin(data.viewport);
             // The monitors the window is drawn on now, which an animation can change
-            const stageRect = [ox + sx * rect.x, oy + sy * rect.y, sx * rect.width, sy * rect.height];
-            let margin = getViewportMargin(data.viewport, data.viewport._blurCinnamonSamplingRect, stageRect);
-            let bounds = getSamplingBounds(...stageRect);
+            let bounds = getSamplingBounds(ox + sx * rect.x, oy + sy * rect.y, sx * rect.width, sy * rect.height);
             bounds = _stageRectInActorCoordinates(transform, bounds, rect.x + rect.width / 2, rect.y + rect.height / 2);
             let [ex, ey, ew, eh] = getExpandedRect(rect.x, rect.y, rect.width, rect.height, margin, bounds);
             data.background.set_clip( ox + sx * ex, oy + sy * ey, sx * ew, sy * eh );
@@ -6951,7 +6446,7 @@ class BlurApplications extends BlurBase {
             // culling the windows below it (see NoCullEffect) so the margin has real content. On X11 a
             // static blur only shows the wallpaper, which Muffin doesn't cull, so it doesn't need that. (On
             // Wayland the wallpaper can be a clone of a window too, which this doesn't handle.)
-            this._setCullsWindowsBelow(compositor, !(data.titlebarsOnly && data.viewport._blurCinnamonDynamic));
+            this._setCullsWindowsBelow(compositor, !(data.titlebarsOnly && data.viewport._cinnaFrostDynamic));
 
             // Size/position the viewport to the expanded rect, and offset its clone of the background
             // so the matching crop of the background/window-clone composite lands inside it. The
@@ -6960,8 +6455,8 @@ class BlurApplications extends BlurBase {
             // background itself is transparent (see _createBackgroundAndEffects) so only viewport shows.
             data.viewport.set_position(ex, ey);
             data.viewport.set_size(ew, eh);
-            data.viewport._blurCinnamonSceneClone.set_position(-ox / sx - ex, -oy / sy - ey);
-            data.viewport._blurCinnamonSceneClone.set_scale(1 / sx, 1 / sy);
+            data.viewport._cinnaFrostSceneClone.set_position(-ox / sx - ex, -oy / sy - ey);
+            data.viewport._cinnaFrostSceneClone.set_scale(1 / sx, 1 / sy);
 
             let cornerEffect = this._getCornerEffect(data.viewport);
             if (cornerEffect) {
@@ -6971,14 +6466,6 @@ class BlurApplications extends BlurBase {
                cornerEffect.set_viewport_clip([rect.x - ex, rect.y - ey, rect.width, rect.height]);
             }
             this._setLiquidGlassRect(data.viewport, [rect.x - ex, rect.y - ey, rect.width, rect.height]);
-            let blurEffect = this._getBlurEffect(data.viewport);
-            if (blurEffect instanceof Refraction.RefractionEffect && !blurEffect.on_clip_settled) {
-               blurEffect.on_clip_settled = () => {
-                  if (!this._destroyed && compositor._blurCinnamonDataWindow === data &&
-                      data.viewport.visible && data.viewport.get_stage())
-                     this._setClip(compositor, false, true);
-               };
-            }
          } else {
             // The effects are on background, whose coordinates are the stage's: clip it to the frame
             // as the compositor draws it now
@@ -7006,8 +6493,8 @@ class BlurApplications extends BlurBase {
    }
 
    _unblurWindow(compositor) {
-      if (compositor._blurCinnamonDataWindow) {
-         let data = compositor._blurCinnamonDataWindow;
+      if (compositor._cinnaFrostDataWindow) {
+         let data = compositor._cinnaFrostDataWindow;
          data.signalManager.disconnectAllSignals();
          if (data.setClipLaterId) {
             Meta.later_remove(data.setClipLaterId);
@@ -7028,12 +6515,12 @@ class BlurApplications extends BlurBase {
             // Clear the back-reference to the now-destroyed viewport - leaving it in place
             // serves no purpose once destroyed and only adds another edge for a JS-side
             // reference-cycle to route through.
-            data.background._blurCinnamonViewport = null;
+            data.background._cinnaFrostViewport = null;
          }
          compositor.remove_child(data.background);
          data.background.destroy();
          data.metaWindow.set_opacity(255);
-         compositor._blurCinnamonDataWindow = undefined;
+         compositor._cinnaFrostDataWindow = undefined;
       }
    }
 
@@ -7042,7 +6529,7 @@ class BlurApplications extends BlurBase {
    reapplyEffects(metaWindow=null) {
       if (metaWindow) {
          let compositor = metaWindow.get_compositor_private();
-         let data = compositor._blurCinnamonDataWindow;
+         let data = compositor._cinnaFrostDataWindow;
          if (data) {
             debugMsg( "Reapplying effects to window" );
             this._queueWindowRebuild(metaWindow)
@@ -7052,7 +6539,7 @@ class BlurApplications extends BlurBase {
          let windows = global.display.list_windows(0);
          for (let i = 0; i < windows.length; i++) {
             let compositor = windows[i].get_compositor_private();
-            let data = compositor._blurCinnamonDataWindow;
+            let data = compositor._cinnaFrostDataWindow;
             if (data) {
               debugMsg( "Reapplying effects to window" );
               this._queueWindowRebuild(windows[i]);
@@ -7066,9 +6553,9 @@ class BlurApplications extends BlurBase {
       let windows = global.display.list_windows(0);
       for (let i = 0; i < windows.length; i++) {
          let compositor = windows[i].get_compositor_private();
-         let data = compositor._blurCinnamonDataWindow;
+         let data = compositor._cinnaFrostDataWindow;
          let [enabled, window_opacity, opacity, blendColor, blurType, radius, saturation, grain, corner_radius, top, bottom, titlebarsOnly] = this._getSettings(windows[i]);
-         if (compositor._blurCinnamonDataWindow) {
+         if (compositor._cinnaFrostDataWindow) {
             if (!enabled) {
                this._unblurWindow(compositor);
             } else {
@@ -7124,7 +6611,7 @@ class BlurApplications extends BlurBase {
          style: "background-color: rgba(0,0,0,0.8); color: white; padding: 4px 10px; border-radius: 4px; font-weight: bold;" });
       highlight.add_child(highlightLabel);
       overlay.add_child(highlight);
-      let hint = new St.Label({ text: _("Click a window to add its application to the Blur Cinnamon window list.  Esc or right-click to cancel."),
+      let hint = new St.Label({ text: _("Click a window to add its application to the CinnaFrost window list.  Esc or right-click to cancel."),
          style: "background-color: rgba(0,0,0,0.85); color: white; padding: 10px 18px; border-radius: 8px; font-size: 11pt;" });
       overlay.add_child(hint);
       Main.uiGroup.add_child(overlay);
@@ -7247,7 +6734,7 @@ class BlurApplications extends BlurBase {
       let note = "\n\n" + _("Note: The blur is only visible behind transparent windows. If this application doesn't support transparency, set its \"Opacity\" in the window list to less than 100.");
       let name = this._getWindowListName(metaWindow);
       if (!name) {
-         Main.notify(metaData.name, _("Unable to determine the application or the WM_CLASS of that window, therefore Blur Cinnamon effects can not be applied to it."));
+         Main.notify(metaData.name, _("Unable to determine the application or the WM_CLASS of that window, therefore CinnaFrost effects can not be applied to it."));
          return;
       }
       let app = this._getAppForWindow(metaWindow);
@@ -7312,7 +6799,7 @@ class BlurApplications extends BlurBase {
 
    _setClipPlank(metaWindow) {
       let compositor = metaWindow.get_compositor_private();
-      let data = compositor._blurCinnamonDataWindow;
+      let data = compositor._cinnaFrostDataWindow;
       if (!compositor.is_mapped()) {
          log( "plank is currently unmapped" );
          if (data)
@@ -7400,11 +6887,11 @@ class BlurApplications extends BlurBase {
          this._roundedCornersIdleId = 0;
       }
       this._roundedCornersPending = null;
-      // Go through all windows and remove effects when a windows compositor has a _blurCinnamonDataWindow field
+      // Go through all windows and remove effects when a windows compositor has a _cinnaFrostDataWindow field
       let windows = global.display.list_windows(0);
       for (let i = 0; i < windows.length; i++) {
          let compositor = windows[i].get_compositor_private();
-         if (compositor._blurCinnamonDataWindow) {
+         if (compositor._cinnaFrostDataWindow) {
             this._unblurWindow(compositor);
          }
       }
@@ -7475,7 +6962,7 @@ class BlurFocusEffect extends BlurBase {
       if (this._focusedTexture)
          this._signalManager.connect(this._focusedTexture, "size-changed", () => { this._updateRect(); this._queueSetClip(); } );
       this._signalManager.connect(window, "unmanaging", () => this._removeEffect() );
-      this._focusedCompositor._blurCinnamonDataFocusEffect = { effectThis: this };
+      this._focusedCompositor._cinnaFrostDataFocusEffect = { effectThis: this };
       this._setClip();
       this._background.show();
    }
@@ -7509,7 +6996,7 @@ class BlurFocusEffect extends BlurBase {
             this._signalManager.disconnect("size-changed", this._focusedTexture );
          this._signalManager.disconnect("unmanaging", this._focusedWindow );
          this._focusedCompositor.remove_child(this._background);
-         this._focusedCompositor._blurCinnamonDataFocusEffect = undefined;
+         this._focusedCompositor._cinnaFrostDataFocusEffect = undefined;
       }
       this._focusedWindow = undefined;
       this._focusedCompositor = undefined;
@@ -7644,10 +7131,10 @@ class BlurDesklets extends BlurBase {
       for (let i=0 ; i<desklets.length ; i++) {
          let {uuid, desklet_id} = desklets[i];
          let desklet = desklets[i].desklet;
-         if (desklet && desklet._blurCinnamonBackground) {
-            let blurSettings = desklet._blurCinnamonBackground._blurCinnamonSettings;
+         if (desklet && desklet._cinnaFrostBackground) {
+            let blurSettings = desklet._cinnaFrostBackground._cinnaFrostSettings;
             if(isDynamicBlurType(blurSettings[3])) {
-               this._raiseDeskletDynamicBackground(desklet._blurCinnamonBackground);
+               this._raiseDeskletDynamicBackground(desklet._cinnaFrostBackground);
             }
          }
       }
@@ -7664,10 +7151,10 @@ class BlurDesklets extends BlurBase {
       for (let i=0 ; i<desklets.length ; i++) {
          let {uuid, desklet_id} = desklets[i];
          let desklet = desklets[i].desklet;
-         if (desklet && desklet._blurCinnamonBackground) {
-            let blurSettings = desklet._blurCinnamonBackground._blurCinnamonSettings;
+         if (desklet && desklet._cinnaFrostBackground) {
+            let blurSettings = desklet._cinnaFrostBackground._cinnaFrostSettings;
             if(isDynamicBlurType(blurSettings[3])) {
-               this._lowerDeskletDynamicBackground(desklet._blurCinnamonBackground);
+               this._lowerDeskletDynamicBackground(desklet._cinnaFrostBackground);
             }
          }
       }
@@ -7690,10 +7177,10 @@ class BlurDesklets extends BlurBase {
          return null;
       let desklet = DeskletManager.getDefinitions().map( (def) => def.desklet )
                        .find( (d) => d && d.actor === deskletActor );
-      let background = desklet ? desklet._blurCinnamonBackground : null;
+      let background = desklet ? desklet._cinnaFrostBackground : null;
       if (!background || !background.visible)
          return null;
-      let target = background._blurCinnamonViewport || background;
+      let target = background._cinnaFrostViewport || background;
       if (!target.visible)
          return null;
       // Give the clone the target's allocated size: a Clutter.Clone stretches its source to the
@@ -7706,7 +7193,7 @@ class BlurDesklets extends BlurBase {
    }
 
    _blurDesklet(desklet) {
-      if (this._destroyed || desklet._blurCinnamonBackground) return;
+      if (this._destroyed || desklet._cinnaFrostBackground) return;
       let content = desklet.content;
       let child = content.get_first_child();
       let themeNode;
@@ -7730,17 +7217,17 @@ class BlurDesklets extends BlurBase {
                global.desklet_container.insert_child_at_index(bg, 0);
                if (vp) global.desklet_container.insert_child_at_index(vp, 1);
             });
-         background._blurCinnamonName = "Desklet";
-         desklet._blurCinnamonBackground = background;
-         background._blurCinnamonSettings = deskletSettings;
-         let viewport = background._blurCinnamonViewport;
-         if (viewport) viewport._blurCinnamonName = "Desklet";
+         background._cinnaFrostName = "Desklet";
+         desklet._cinnaFrostBackground = background;
+         background._cinnaFrostSettings = deskletSettings;
+         let viewport = background._cinnaFrostViewport;
+         if (viewport) viewport._cinnaFrostName = "Desklet";
          this._setClip(desklet);
          background.show();
          if (viewport) viewport.show();
-         desklet._blurCinnamonSignalManager = new SignalManager.SignalManager(null);
-         connectDeferredClip(desklet._blurCinnamonSignalManager, desklet.actor, () => this._setClip(desklet) );
-         //desklet._blurCinnamonSignalManager.connect(desklet, "destroy", () => this._deskletRemoved(desklet) );
+         desklet._cinnaFrostSignalManager = new SignalManager.SignalManager(null);
+         connectDeferredClip(desklet._cinnaFrostSignalManager, desklet.actor, () => this._setClip(desklet) );
+         //desklet._cinnaFrostSignalManager.connect(desklet, "destroy", () => this._deskletRemoved(desklet) );
          if (isDynamicBlurType(blurType)) {
             this._createDynamicEffect(background, global.desklet_container, true);
          }
@@ -7772,7 +7259,7 @@ class BlurDesklets extends BlurBase {
          this._deskletIdleIds.delete(desklet);
          if (this._destroyed ||
              DeskletManager.get_object_for_instance(desklet.instance_id) !== desklet ||
-             desklet._blurCinnamonBackground)
+             desklet._cinnaFrostBackground)
             return false;
          this._blurDesklet(desklet);
          return false;
@@ -7793,9 +7280,7 @@ class BlurDesklets extends BlurBase {
    // A string that changes whenever a global, blur type specific setting used by the given blur type changes
    _getExtraEffectSignature(blurType, radius) {
       if (isLiquidGlassBlurType(blurType))
-         return `${settings.liquidGlassBlurMode}/${JSON.stringify( getLiquidGlassParams(radius) )}`;
-      if (blurType === BlurType.DualKawase || blurType === BlurType.DynamicDK)
-         return settings.dualKawaseMode;
+         return JSON.stringify( getLiquidGlassParams(radius) );
       if (blurType === BlurType.MonteCarlo || blurType === BlurType.DynamicMC)
          return `${settings.montecarloIterations}/${settings.montecarloUseBasePixel}/${settings.montecarloPerferCloserPixels}`;
       return "";
@@ -7817,15 +7302,15 @@ class BlurDesklets extends BlurBase {
             return [found.enabled, ...this._getGenericSettings()];
          }
       } else {
-         log( `Blur Cinnamon error: Unable to locate Desklet list entry for ${uuid} / ${instance}` );
+         log( `CinnaFrost error: Unable to locate Desklet list entry for ${uuid} / ${instance}` );
       }
    }
 
    _setClip(desklet) {
-      if (desklet && desklet.actor && desklet._blurCinnamonBackground) {
+      if (desklet && desklet.actor && desklet._cinnaFrostBackground) {
          let actor = desklet.actor;
-         let background = desklet._blurCinnamonBackground;
-         let viewport = background._blurCinnamonViewport;
+         let background = desklet._cinnaFrostBackground;
+         let viewport = background._cinnaFrostViewport;
          this._applyBackgroundClip(background, viewport, actor.x, actor.y, actor.width, actor.height);
       }
    }
@@ -7835,39 +7320,39 @@ class BlurDesklets extends BlurBase {
       deskletList.forEach( (element) => {
          let desklet =  DeskletManager.get_object_for_instance(element.instance);
          if (desklet) {
-            //log( `Updating ${desklet.metadata.name} / ${desklet._uuid} / ${desklet.instance_id} / ${(desklet._blurCinnamonBackground!==undefined)}` );
+            //log( `Updating ${desklet.metadata.name} / ${desklet._uuid} / ${desklet.instance_id} / ${(desklet._cinnaFrostBackground!==undefined)}` );
             let deskletSettings = this._getDeskletSettings(desklet);
             // If desklet was never blurred in the past, or any of the desklets blur settings have changed
             // The blur type specific "additional settings" (Liquid Glass, Monte Carlo) are global and not part of
             // deskletSettings, so track them separately or changing them would never be noticed here
             let extraSig = this._getExtraEffectSignature(deskletSettings[3], deskletSettings[4]);
-            if (!desklet._blurCinnamonBackground || extraSig !== desklet._blurCinnamonBackground._blurCinnamonExtraSig ||
-                !deskletSettings.every( (e, i) => e == desklet._blurCinnamonBackground._blurCinnamonSettings[i] )) {
+            if (!desklet._cinnaFrostBackground || extraSig !== desklet._cinnaFrostBackground._cinnaFrostExtraSig ||
+                !deskletSettings.every( (e, i) => e == desklet._cinnaFrostBackground._cinnaFrostSettings[i] )) {
                let [enabled, opacity, blendColor, blurType, radius, saturation, grain] = deskletSettings;
-               if (desklet._blurCinnamonBackground) {
+               if (desklet._cinnaFrostBackground) {
                   if (enabled) {
                      let wantsViewport = this._wantsViewport(blurType);
-                     let viewport = desklet._blurCinnamonBackground._blurCinnamonViewport;
-                     if (this._needsBackgroundRebuild(desklet._blurCinnamonBackground, blurType, wantsViewport)) {
+                     let viewport = desklet._cinnaFrostBackground._cinnaFrostViewport;
+                     if (this._needsBackgroundRebuild(desklet._cinnaFrostBackground, blurType, wantsViewport)) {
                         this._deskletDestroy(desklet);
                         this._blurDesklet(desklet);
                      } else if (viewport) {
-                        this._updateViewportEffects(desklet._blurCinnamonBackground, viewport, opacity, blendColor, blurType, radius, saturation, grain);
+                        this._updateViewportEffects(desklet._cinnaFrostBackground, viewport, opacity, blendColor, blurType, radius, saturation, grain);
                      } else {
-                        this._updateEffects( desklet._blurCinnamonBackground, opacity, blendColor, blurType, radius, saturation );
+                        this._updateEffects( desklet._cinnaFrostBackground, opacity, blendColor, blurType, radius, saturation );
                      }
-                     desklet._blurCinnamonBackground._blurCinnamonSettings = deskletSettings;
-                     desklet._blurCinnamonBackground._blurCinnamonExtraSig = extraSig;
-                     if ((isDynamicBlurType(blurType)) && !this._isDynamicEffectActive(desklet._blurCinnamonBackground)) {
-                        this._createDynamicEffect(desklet._blurCinnamonBackground, global.desklet_container, true);
+                     desklet._cinnaFrostBackground._cinnaFrostSettings = deskletSettings;
+                     desklet._cinnaFrostBackground._cinnaFrostExtraSig = extraSig;
+                     if ((isDynamicBlurType(blurType)) && !this._isDynamicEffectActive(desklet._cinnaFrostBackground)) {
+                        this._createDynamicEffect(desklet._cinnaFrostBackground, global.desklet_container, true);
                      }
                   } else {
                      this._deskletDestroy(desklet);
                   }
                } else if (enabled) {
                   this._blurDesklet(desklet)
-                  desklet._blurCinnamonBackground._blurCinnamonSettings = deskletSettings;
-                  desklet._blurCinnamonBackground._blurCinnamonExtraSig = extraSig;
+                  desklet._cinnaFrostBackground._cinnaFrostSettings = deskletSettings;
+                  desklet._cinnaFrostBackground._cinnaFrostExtraSig = extraSig;
                }
             }
          }
@@ -7898,21 +7383,21 @@ class BlurDesklets extends BlurBase {
    }
 
    _deskletDestroy(desklet) {
-      if (desklet._blurCinnamonSignalManager) {
-         desklet._blurCinnamonSignalManager.disconnectAllSignals();
-         delete desklet._blurCinnamonSignalManager;
+      if (desklet._cinnaFrostSignalManager) {
+         desklet._cinnaFrostSignalManager.disconnectAllSignals();
+         delete desklet._cinnaFrostSignalManager;
       }
-      if (desklet._blurCinnamonBackground) {
-         this._destroyDynamicEffect(desklet._blurCinnamonBackground);
-         desklet._blurCinnamonBackground.hide();
-         let viewport = desklet._blurCinnamonBackground._blurCinnamonViewport;
+      if (desklet._cinnaFrostBackground) {
+         this._destroyDynamicEffect(desklet._cinnaFrostBackground);
+         desklet._cinnaFrostBackground.hide();
+         let viewport = desklet._cinnaFrostBackground._cinnaFrostViewport;
          if (viewport) viewport.hide();
          // Strip effects (background's and, when wrapped, viewport's) before destroying either
          // actor - see _destroyBackgroundAndViewport - so a multi-pass blur effect (Dual Kawase)
          // gets to tear its own sub-effects down cleanly first, same as every other consumer's
          // destroy path.
-         this._destroyBackgroundAndViewport(desklet._blurCinnamonBackground, global.desklet_container);
-         delete desklet._blurCinnamonBackground;
+         this._destroyBackgroundAndViewport(desklet._cinnaFrostBackground, global.desklet_container);
+         delete desklet._cinnaFrostBackground;
       }
    }
 
@@ -7933,7 +7418,7 @@ class BlurDesklets extends BlurBase {
       for (let i=0 ; i<desklets.length ; i++) {
          let {uuid, desklet_id} = desklets[i];
          let desklet = desklets[i].desklet;
-         if (desklet && desklet._blurCinnamonBackground) {
+         if (desklet && desklet._cinnaFrostBackground) {
             this._deskletDestroy(desklet);
          }
       }
@@ -7961,7 +7446,6 @@ class BlurSettings {
       this.bind('blendColor', 'blendColor', colorChanged);
       this.bind('saturation', 'saturation', saturationChanged);
       this.bind('grain',      'grain',      grainChanged);
-      this.bind('dual-kawase-mode', 'dualKawaseMode', dualKawaseModeChanged);
 
       this.bind('monte-carlo-iterations', 'montecarloIterations', blurChanged);
       this.bind('monte-carlo-use-base-pixel', 'montecarloUseBasePixel', blurChanged);
@@ -7970,19 +7454,12 @@ class BlurSettings {
       this.bind('liquid-glass-strength', 'liquidGlassStrength', blurChanged);
       this.bind('liquid-glass-edge-size', 'liquidGlassEdgeSize', blurChanged);
       this.bind('liquid-glass-rim-width', 'liquidGlassRimWidth', blurChanged);
-      this.bind('liquid-glass-reach', 'liquidGlassReach', blurChanged);
       this.bind('liquid-glass-falloff', 'liquidGlassFalloff', blurChanged);
       this.bind('liquid-glass-gloss', 'liquidGlassGloss', blurChanged);
-      this.bind('liquid-glass-specular-strength', 'liquidGlassSpecularStrength', blurChanged);
-      this.bind('liquid-glass-glare-direction', 'liquidGlassGlareDirection', blurChanged);
-      this.bind('liquid-glass-edge-shadow', 'liquidGlassEdgeShadow', blurChanged);
-      this.bind('liquid-glass-edge-glow', 'liquidGlassEdgeGlow', blurChanged);
       this.bind('liquid-glass-backdrop-zoom', 'liquidGlassBackdropZoom', blurChanged);
       this.bind('liquid-glass-shadow', 'liquidGlassShadow', blurChanged);
       this.bind('liquid-glass-rgb-fringing', 'liquidGlassRgbFringing', blurChanged);
       this.bind('liquid-glass-texture-repeat', 'liquidGlassTextureRepeat', blurChanged);
-      this.bind('liquid-glass-hide-theme-borders', 'liquidGlassHideThemeBorders', blurChanged);
-      this.bind('liquid-glass-blur-mode', 'liquidGlassBlurMode', liquidGlassBlurModeChanged);
 
       this.bind('overview-opacity',    'overviewOpacity');
       this.bind('overview-blurType',   'overviewBlurType');
@@ -8082,7 +7559,7 @@ class BlurSettings {
 
       this.bind('windows-inclusion-list', 'windowInclusionList', updateWindowEffects);
       this.bind('windows-atrifact-mitigation', 'windowArtifactMitigation', updateArtifactMitigation);
-      this.bind('windows-titlebar-blur', `windowsTitlebarBlur`, titlebarBlurChanged);
+      this.bind('windows-titlebar-blur', `windowsTitlebarBlur`, updateWindowEffects);
       this.bind('windows-rounded-corners-sync', 'windowsRoundedCornersSync', updateWindowEffects);
       this.bind('windows-opaque-maximized', 'windowsOpaqueMaximized', updateWindowEffects);
 
@@ -8191,86 +7668,6 @@ function updatePopupEffects() {
    }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Generated GTK3 stylesheet
-//
-// Title bar only window blur (X11 only, see "windows-titlebar-blur") is only visible once the title bars are
-// translucent. Muffin draws server side decoration title bars inside the Cinnamon process, using GTK style contexts
-// that read the user's ~/.config/gtk-3.0/gtk.css, so a generated stylesheet makes them translucent. It's pulled in by
-// an @import line at the top of that gtk.css, which is there while the option is enabled. GTK only reads gtk.css when
-// a process starts (or the GTK theme changes), so a change takes effect at the next Cinnamon restart.
-
-const GTK_CSS_MARKER = "/* Added by Blur Cinnamon */";
-
-function getGtkCssPath() {
-   return GLib.build_filenamev([GLib.get_user_config_dir(), "blur-cinnamon", "gtk3.css"]);
-}
-
-// Title bar only blur is X11 only (the option is hidden under Wayland)
-function gtkTitlebarCssEnabled() {
-   return !!(settings && settings.enableWindowEffects && settings.windowsTitlebarBlur && !Meta.is_wayland_compositor());
-}
-
-function buildGtkTitlebarCss() {
-   return `/* ---- Title bar blur ----
- * Makes GTK3 header bars translucent so the title bar blur shows through them. */
-
-/* Only server side decoration title bars, keeping the theme's corner radius. Muffin draws those itself, inside the
- * Cinnamon process, with GTK style contexts for "window.ssd > decoration > headerbar.titlebar" that pick up the
- * user's gtk.css (see meta_theme_create_style_info()). Client side decorated windows have decorated == false, so
- * they never get a title bar blur, and a translucent header bar there would only show what's behind the window
- * unblurred. Not fully transparent: the title bar controls fade with the header bar's background alpha, and would
- * disappear at 0. */
-.ssd headerbar.titlebar {
-   background-color: rgba(0, 0, 0, 0.5);
-   border: none;
-   box-shadow: none;
-}
-`;
-}
-
-// Regenerate the stylesheet from the enabled sections, and add or remove its @import in the user's gtk.css.
-// remove: take the @import out whatever is enabled (Blur Cinnamon is being disabled).
-function syncGtkCss(remove = false) {
-   try {
-      let sections = [];
-      if (!remove && gtkTitlebarCssEnabled())
-         sections.push(buildGtkTitlebarCss());
-
-      let cssPath = getGtkCssPath();
-      let gtkCssFile = Gio.File.new_for_path(GLib.build_filenamev([GLib.get_user_config_dir(), "gtk-3.0", "gtk.css"]));
-      let contents = "";
-      if (gtkCssFile.query_exists(null)) {
-         let [ok, bytes] = gtkCssFile.load_contents(null);
-         contents = new TextDecoder().decode(bytes);
-      }
-      let lines = contents.split("\n");
-      let kept = lines.filter( (line) => !line.includes(GTK_CSS_MARKER) );
-      let newContents;
-      if (sections.length > 0) {
-         GLib.mkdir_with_parents(GLib.path_get_dirname(cssPath), 0o755);
-         GLib.file_set_contents(cssPath, `/* Generated by Blur Cinnamon (${UUID}). Do not edit, it is rewritten when its options change. */\n\n` + sections.join("\n"));
-         // At the top: CSS ignores an @import that comes after other rules
-         let importLine = `@import url("${Gio.File.new_for_path(cssPath).get_uri()}"); ${GTK_CSS_MARKER}`;
-         newContents = [importLine, ...kept].join("\n");
-      } else {
-         newContents = kept.join("\n");
-      }
-      if (newContents !== contents) {
-         GLib.mkdir_with_parents(gtkCssFile.get_parent().get_path(), 0o755);
-         // replace_contents() follows a symlinked gtk.css (i.e. dotfile managers) rather than replacing the link
-         gtkCssFile.replace_contents(new TextEncoder().encode(newContents), null, false, Gio.FileCreateFlags.NONE, null);
-      }
-   } catch (e) {
-      global.logError(`${UUID}: Unable to update the generated GTK stylesheet: ${e}`);
-   }
-}
-
-function titlebarBlurChanged() {
-   syncGtkCss();
-   updateWindowEffects();
-}
-
 function updateDesktopEffects() {
    if (blurDesktop && settings.enableDesktopEffects) {
       blurDesktop.updateEffects();
@@ -8329,22 +7726,6 @@ function colorChanged() {
 function grainChanged() {
    blurChanged();
    updateFocusedWindowEffect();
-}
-
-function dualKawaseModeChanged() {
-   blurChanged();
-   EffectPool.drainPool(BlurBase.dualKawaseEffectCache);
-   DualKawaseBlur.drainPools();
-   Kawase.drainIdlePools();
-   Utils.scheduleFramebufferGC();
-}
-
-function liquidGlassBlurModeChanged() {
-   EffectPool.drainPool(BlurBase.liquidGlassEffectCache);
-   blurChanged();
-   DualKawaseBlur.drainPools();
-   Kawase.drainIdlePools();
-   Utils.scheduleFramebufferGC();
 }
 
 function blurChanged() {
@@ -8451,8 +7832,6 @@ function enableTooltipsChanged() {
 }
 
 function enableWindowChanged() {
-  // The title bar stylesheet is only generated while window effects are on
-  syncGtkCss();
   cancelWindowEnableIdle();
    if (blurApplications && !settings.enableWindowEffects) {
       blurApplications.destroy();
@@ -8549,8 +7928,6 @@ function enable() {
    if (settings.enableTooltipEffects) {
       blurTooltips = new BlurTooltips();
    }
-   // Make sure the user's gtk.css imports (or doesn't import) the generated GTK3 stylesheet
-   syncGtkCss();
    // Create a Application (Window) Effects class instance, the constructor will set everything up.
    if (settings.enableWindowEffects) {
       cancelWindowEnableIdle();
@@ -8570,17 +7947,17 @@ function enable() {
    if (settings.enableDeskletEffects > 0) {
       blurDesklets = new BlurDesklets();
    }
-   // If this is the first time running Blur Cinnamon, send a welcome notification message
+   // If this is the first time running CinnaFrost, send a welcome notification message
    if (settings.newInstall) {
       settings.settings.setValue( "new-install", 0 );
       let source = new MessageTray.Source(metaData.name);
-      let notification = new MessageTray.Notification(source, _("Welcome to Blur Cinnamon"),
-         _("Hope you are enjoying your new Panel, Expo, Overview and Alt-Tab effects.\n\nOpen the Blur Cinnamon Settings to enable additional effects on several other desktop elements like menus, notifications and windows, or disable effects on components that were enabled by default. You can also make changes to the effect properties like blur intensity, color saturation and tint."),
-         {icon: new St.Icon({icon_name: "blur-cinnamon", icon_type: St.IconType.FULLCOLOR, icon_size: source.ICON_SIZE })}
+      let notification = new MessageTray.Notification(source, _("Welcome to CinnaFrost"),
+         _("Hope you are enjoying your new Panel, Expo, Overview and Alt-Tab effects.\n\nOpen the CinnaFrost Settings to enable additional effects on several other desktop elements like menus, notifications and windows, or disable effects on components that were enabled by default. You can also make changes to the effect properties like blur intensity, color saturation and tint."),
+         {icon: new St.Icon({icon_name: "cinnafrost", icon_type: St.IconType.FULLCOLOR, icon_size: source.ICON_SIZE })}
          );
       Main.messageTray.add(source);
-      notification.addButton("blur-cinnamon-settings", _("Open Blur Cinnamon Settings"));
-      notification.connect("action-invoked", (self, id) => { if (id === "blur-cinnamon-settings") Util.spawnCommandLineAsync("xlet-settings extension " + metaData.uuid ); } );
+      notification.addButton("cinnafrost-settings", _("Open CinnaFrost Settings"));
+      notification.connect("action-invoked", (self, id) => { if (id === "cinnafrost-settings") Util.spawnCommandLineAsync("xlet-settings extension " + metaData.uuid ); } );
       notification.setUrgency( MessageTray.Urgency.CRITICAL );
       source.notify(notification);
    }
@@ -8589,6 +7966,7 @@ function enable() {
 
 function disable() {
   cancelWindowEnableIdle();
+  Utils.cancelFramebufferGC();
 
    if (Overview.Overview.prototype._oldAnimateVisible) {
       delete Overview.Overview.prototype._oldAnimateVisible;
@@ -8646,12 +8024,6 @@ function disable() {
       blurApplications.destroy();
       blurApplications = null;
    }
-   // When the user disables (or removes) Blur Cinnamon, drop the title bar stylesheet. Not when Cinnamon is restarting
-   // or the session is ending (the extension is still in enabled-extensions then): Cinnamon reads gtk.css when it
-   // starts, before enable() could add the import back.
-   let stillEnabled = global.settings.get_strv("enabled-extensions").some( (entry) => entry === UUID || entry.startsWith(UUID + "!") );
-   if (!stillEnabled)
-      syncGtkCss(true);
 
    if (blurFocusEffect) {
       blurFocusEffect.destroy();
@@ -8675,7 +8047,6 @@ function disable() {
 
    // All components have released their effects into the pools by now
    BlurBase.drainEffectPools();
-   Utils.cancelFramebufferGC();
 
    // If disabled was called to remove the extension entirely rather than a reload
    // we can reset the "new-install" value so that if the user adds the extension
@@ -8691,9 +8062,9 @@ function disable() {
 const Callbacks = {
   on_notification_test_button_pressed: function() {
      let source = new MessageTray.Source(metaData.name);
-     let notification = new MessageTray.Notification(source, _("Testing Blur Cinnamon Notification Effects"),
-         _("This is how notifications will appear when using the current Blur Cinnamon Notification Popup effects.\n\nMaking further changes to the notification effect settings will automatically apply to this notification message."),
-         {icon: new St.Icon({icon_name: "blur-cinnamon", icon_type: St.IconType.FULLCOLOR, icon_size: source.ICON_SIZE })}
+     let notification = new MessageTray.Notification(source, _("Testing CinnaFrost Notification Effects"),
+         _("This is how notifications will appear when using the current CinnaFrost Notification Popup effects.\n\nMaking further changes to the notification effect settings will automatically apply to this notification message."),
+         {icon: new St.Icon({icon_name: "cinnafrost", icon_type: St.IconType.FULLCOLOR, icon_size: source.ICON_SIZE })}
          );
       Main.messageTray.add(source);
       notification.setUrgency( MessageTray.Urgency.CRITICAL );

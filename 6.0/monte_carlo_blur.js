@@ -20,7 +20,7 @@ const GLib = imports.gi.GLib;
 const EffectBaseModule = importLocal("effect_base");
 const EffectBase = EffectBaseModule.EffectBase;
 
-const UUID = "BlurCinnamon@klangman";
+const UUID = "CinnaFrost@tylerlmelton";
 
 const SHADER_FILENAME = 'monte_carlo_blur.glsl';
 const DEFAULT_PARAMS = {
@@ -32,7 +32,7 @@ const DEFAULT_PARAMS = {
 
 var MonteCarloBlurEffect =
     new GObject.registerClass({
-        GTypeName: `MonteCarloBlurEffect_${Math.floor(Math.random() * 100000) + 1}`,
+        GTypeName: `CinnaFrostMonteCarloBlurEffect_${Math.floor(Math.random() * 100000) + 1}`,
         Properties: {
             'radius': GObject.ParamSpec.double(
                 `radius`,
@@ -150,7 +150,9 @@ var MonteCarloBlurEffect =
         }
 
         get_shader_source(shader_filename) {
-            let file_name = GLib.get_user_data_dir() + '/cinnamon/extensions/' + UUID + "/6.0/" + shader_filename;
+            let file_name = (Me && Me.dir)
+                ? Me.dir.get_child(shader_filename).get_path()
+                : GLib.get_user_data_dir() + '/cinnamon/extensions/' + UUID + "/6.0/" + shader_filename;
             let [ok, content] = GLib.file_get_contents(file_name);
             return (new TextDecoder().decode(content));
         }

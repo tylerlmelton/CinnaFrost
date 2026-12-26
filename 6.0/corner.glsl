@@ -76,7 +76,7 @@ float rounded_rect_coverage(vec2 p, vec4 bounds, float clip_radius) {
     return circle_bounds(p, center, clip_radius);
 }
 
-void blurcinnamon_main() {
+void cinnafrost_main() {
     vec2 uv = cogl_tex_coord_in[0].xy;
     vec2 pos = uv * vec2(width, height);
     vec4 c = getTexture(uv);
@@ -98,6 +98,6 @@ void blurcinnamon_main() {
 // are rendered with the opacity forced to 255 (cogl_color_in == 1), so multiplying in every shader applies
 // the opacity exactly once. Without this, actor.opacity has no effect on any actor using these effects.
 void main() {
-    blurcinnamon_main();
+    cinnafrost_main();
     cogl_color_out *= cogl_color_in;
 }

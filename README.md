@@ -1,124 +1,59 @@
-# Blur Cinnamon
+# CinnaFrost (`CinnaFrost@tylerlmelton`)
 
-A Cinnamon extension to Blur, Dim, Colorize, Desaturate and make transparent parts of the Cinnamon Desktop.
-
-Cinnamon components you can effect (currently):
-
-1. The overview
-2. The Expo
-3. Panels
-4. Panel applet popup menus (i.e Menu menu, Calendar, etc.)
-5. Desktop background
-6. Notifications
-7. Alt-Tab switchers
-8. Panel Tooltips
-9. Application Windows (including a Titlebar blurring option)
-10. Desklet backgrounds
-
-![screen shot](BlurCinnamon@klangman/screenshot.png)
+A Cinnamon 6.x desktop blur and frosted-glass extension forked from [Blur Cinnamon](https://github.com/klangman/BlurCinnamon) (`BlurCinnamon@klangman` v2.8.0 by Kevin Langman and contributors), adding **multi-card `PopupMenu` blur support** so stacked floating cards inside a single popup menu each get their own independently rounded blur backdrop with a completely untouched, transparent gap between them.
 
 ## Features
 
-1. Gaussian blur algorithm (borrowed from the Gnome extension Blur-my-Shell) with a user configurable intensity
-2. Dual Kawase blur algorithm by Lucas-X-A optimized for lower power GPUs
-3. Simple blur algorithm (the Cinnamon built-in algorithm) which I would only recommend for very old computers
-4. Dimming overlay with user configurable color and intensity (fully-transparent to a solid color)
-5. Makes the Panels, Popup menus and the Expo transparent so that the desktop background image effects are visible
-6. Allows you to adjust the color saturation of the background overlay. You can reduced or completely desaturated (i.e gray scale)
-7. You can use general settings for Popups/Panels/Overview/Expo or use unique settings for each
-8. You can blur, dim and desaturate the desktop background image
-9. The desktop background image effects can be configured to only apply when the desktop is not in focus
+- **Multi-card `PopupMenu` blur**: Reads `menu._cinnaFrostTargets` or `menu._blurCinnamonTargets` to render an independent blur backdrop, viewport, and corner-radius mask per card (built for stacked Fluent-style flyouts like `fluent-calendar-and-notifications@tylerlmelton`).
+- **Dynamic card tracking**: Tracks per-card `allocation`, `size`, `position`, and `visible` changes so collapsing, expanding, or hiding individual cards updates each blur backdrop on the very next frame—even when the outer `PopupMenu` bounds stay fixed.
+- **Full Cinnamon component coverage**: Supports Panels, Popup Menus, Notifications, Tooltips, OSD, Overview, Expo, Alt-Tab (Classic & 3D), Desktop, Desklets, and Application Windows.
+- **Multiple blur engines**: Simple, Gaussian, Monte Carlo, Dual Kawase, Dynamic Blur (live window cloning behind surfaces), and Liquid Glass refraction, with per-component overrides for tint color, opacity, blur intensity, saturation, and film grain.
+- **X11 & Wayland compatible** on Cinnamon 6.0+.
 
-## Requirements
+## Multi-Card Popup Menu API (for Applet Developers)
 
-This extension requires Cinnamon 6.0 or better (i.e Mint 21.3 or better).
+If your Cinnamon applet renders multiple separate rounded cards inside a single `PopupMenu` (for example, a Notifications card stacked above a Calendar card with a transparent gap between them), expose an array of the card actors on the menu:
 
-If you have installed any of the following Cinnamon extensions, you should **disable** them **before** enabling Blur Cinnamon:
+```js
+// Expose individual card actors for multi-card blur (CinnaFrost)
+this.menu._blurCinnamonTargets = [this._notifCard, this._calCard];
+// (menu._cinnaFrostTargets is also supported and takes precedence if set)
+```
 
-- Transparent panels
-- Transparent panels reloaded
-- Blur Overview
-
-Using any of the above with Blur Cinnamon may have some odd side effects that would require a Cinnamon restart to resolve.
-
-## Limitations
-
-1. The Applet popup-menu effects works for all the applets that I have tested except "Cinnamenu". Cinnamenu is preventing other code from receiving the "open-state-changed" event which BlurCinnamon uses to know when to apply popup-menu theme setting and when to resize and show the blur background element. This issue is fixed in the latest Cinnamenu from [Fredcw GitHub](https://github.com/fredcw/Cinnamenu) but you will need to manually fix the current Cinnamon Spices version of Cinnamenu (see [here](https://github.com/linuxmint/cinnamon-spices-extensions/issues/873))
-2. This extension currently does not work under Wayland, it only works under X11. The extension automatically detects wayland and disables most of the features of the extension. I hope to add wayland support when Linux Mint 23 is released.
+CinnaFrost will:
+1. Allocate an independent blur backdrop (and dynamic window-clone layer, when using a Dynamic blur type) for each visible, mapped target actor.
+2. Clip each backdrop to that target's stage allocation (`Cinnamon.util_get_transformed_allocation(target)`), leaving gaps between cards completely transparent and unblurred.
+3. Read each target's CSS `border-radius` (`TOPLEFT`, `TOPRIGHT`, `BOTTOMLEFT`, `BOTTOMRIGHT`) independently from its `St.ThemeNode`.
+4. Mirror `menu.blurCinnamonSignalManager` while attached so applets that detect active menu blur (e.g., to switch card backgrounds to translucent acrylic) continue to work seamlessly.
 
 ## Installation
 
-This extension is also available on Cinnamon Spices. It can be installed directly from within Cinnamon using the "Extensions" application under the "System Settings".
+### Standard install (copy)
+```bash
+git clone https://github.com/tylerlmelton/CinnaFrost.git
+cd CinnaFrost
+./install.sh
+```
 
-[Blur Cinnamon on Cinnamon Spices](https://cinnamon-spices.linuxmint.com/extensions/view/104)
+### Development install (symlink)
+```bash
+./install.sh --symlink
+```
 
-For the latest cutting edge development version, follow these instructions to install manually:
+### Enable & Configure
+1. Open **System Settings → Extensions** and enable **CinnaFrost** (disable **Blur Cinnamon** if it is installed to avoid conflicts).
+2. Click the **Configure** (gear) button on CinnaFrost (or run `xlet-settings extension CinnaFrost@tylerlmelton`).
+3. Under **General setup**, enable **Popup Menus** (and any other components you want blurred), and adjust **Blur intensity** / **Tint** under **Generic effect settings** or **Component specific settings**.
+4. On X11, press `Alt+F2`, type `r`, and press Enter to reload Cinnamon if needed.
 
-1. Clone the repo (or Download the latest repo by clinking on the green "code" button above then click "Download ZIP")
-   
-   ```
-   git clone https://github.com/klangman/BlurCinnamon.git
-   ```
+## Credits & Attribution
 
-2. If you downloaded a ZIP, decompress the zip into a directory of your choice
-   
-   ```
-   unzip ~/Downloads/BlurCinnamon-main.zip
-   ```
+- Forked from [Blur Cinnamon](https://github.com/klangman/BlurCinnamon) by Kevin Langman and contributors.
+- Rounded corners, Gaussian, Monte Carlo, and Liquid Glass effects are based on [Blur my Shell](https://github.com/aunetx/blur-my-shell) by Aurélien Hamy (`aunetx`) and contributors.
+- Dual Kawase blur effect by [Lucas-X-A](https://github.com/Lucas-X-A).
+- Overview effect partially based on BlurOverview by `nailfarmer`.
+- Extension icon by [Selinaru](https://github.com/Selinaru).
 
-3. Change directory to the cloned repo or the decompressed ZIP file
+## License
 
-4. Link the "BlurCinnamon@klangman" directory into the "~/.local/share/cinnamon/extensions/" directory
-   
-   ```
-   ln -s $PWD/BlurCinnamon@klangman ~/.local/share/cinnamon/extensions/BlurCinnamon@klangman
-   ```
-
-5. Open the Cinnamon Extensions application (Menu->Preferences->Extensions)
-
-6. Select the "Blur Cinnamon" entry and then click the "+" button at the bottom of the Extensions window
-
-7. Use the "gears" icon to open the Blur Cinnamon setting window and setup the preferred behavior
-
-## Window Title Bar Blurring
-
-1. Enable the "Blur window title bars" option under the "Component specific settings" tab with the "Windows" component selected.
-
-2. Add the following CSS code into the `~/.config/gtk-3.0/gtk.css` file. Create the file if it does not exist, which will likely be the case.
-   
-   ```
-   /* Make the titlebars semi-transparent, Opacity 0.5 */
-   headerbar, .titlebar {
-    background-color: rgba(24, 60, 181, 0.5);
-    border: none;
-    box-shadow: none;
-   }
-   ```
-
-3. Restart Cinnamon: ALT-F2, type r, press Enter
-
-Limitations: 
-
-1. This only works for GTK3 windows, GTK4 windows will not be effected, and as I understand it they can not be changed to have transparent title bars.
-
-2. The title bar controls (close, minimize, maximize, etc.) will also be made semi-transparent, I was unable to find a way to have solid controls, but maybe someone that knows Cinnamon/GTK3 CSS better than I can make it solid?
-
-3. Windows that draw there own titlebars (ie. Firefox, Chrome, Discord, etc.) will not be effected. In fact chrome is effected, but Blur Cinnamon is unable to determine the height of the titlebar and therefore it is left without blurring effects. For Chrome you can enable the "Use system title bar and borders" option.
-
-4. The CSS code here only works for Mint-Y Application themes. The Mint-X theme does not work, but maybe could be made to work with different CSS code.
-
-## Feedback
-
-Feel free to open an issue here in my Github repo if you want to make a suggestion or report an issue.
-
-If you like this Cinnamon extension, "star" this Github repository and its Cinnamon-spices [page]([Extensions : Blur Cinnamon : Cinnamon Spices](https://cinnamon-spices.linuxmint.com/extensions/view/104) to encourage me to continue working on the project. Thanks!
-
-## Credits
-
-Some code was borrowed from the [BlurOverview](https://cinnamon-spices.linuxmint.com/extensions/view/72) Extension by nailfarmer.
-
-The Dual Kawase effect was written by [Lucas-X-A](https://github.com/Lucas-X-A).
-
-The Gaussian and rounded corner effect code was borrowed from the Gnome [Blur my shell](https://github.com/aunetx/blur-my-shell) extension by [Aurélien Hamy](https://github.com/aunetx).
-
-The Blur Cinnamon icon was designed by [Selinaru](https://github.com/Selinaru).
+Licensed under the [GNU General Public License v3.0](LICENSE).

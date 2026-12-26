@@ -32,8 +32,10 @@ const DEFAULT_PARAMS = {
 // This loads a GLSL file from the extension's resources to a JavaScript string. The
 // code from "common.glsl" is prepended automatically.
 function loadShaderResource(uuid, file_name) {
-    let file;
-    file = Gio.File.new_for_path( GLib.get_user_data_dir() + '/cinnamon/extensions/' + uuid  + "/6.0/" + file_name );
+    let path = (Me && Me.dir)
+        ? Me.dir.get_child(file_name).get_path()
+        : GLib.get_user_data_dir() + '/cinnamon/extensions/' + uuid + "/6.0/" + file_name;
+    let file = Gio.File.new_for_path(path);
     let [data, etag] = file.load_bytes(null);
     let code = new TextDecoder().decode(data.get_data());
 
@@ -44,7 +46,7 @@ function loadShaderResource(uuid, file_name) {
 var CornerEffect = (typeof global === 'undefined') ?
     { default_params: DEFAULT_PARAMS } :
     new GObject.registerClass({
-        GTypeName: `CornerEffect_${Math.floor(Math.random() * 100000) + 1}`,
+        GTypeName: `CinnaFrostCornerEffect_${Math.floor(Math.random() * 100000) + 1}`,
         Properties: {
             'radius': GObject.ParamSpec.double(
                 `radius`,

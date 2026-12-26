@@ -45,8 +45,7 @@
          "type" : "section",
          "title" : "Additional effect specific settings",
          "keys" : ["effect-specific-type", "monte-carlo-iterations", "monte-carlo-use-base-pixel", "monte-carlo-prefer-closer-pixels",
-                   "liquid-glass-strength", "liquid-glass-edge-size", "liquid-glass-rim-width", "liquid-glass-reach", "liquid-glass-falloff", "liquid-glass-gloss", "liquid-glass-specular-strength", "liquid-glass-glare-direction", "liquid-glass-edge-shadow", "liquid-glass-edge-glow", "liquid-glass-backdrop-zoom", "liquid-glass-shadow", "liquid-glass-rgb-fringing", "liquid-glass-texture-repeat", "liquid-glass-hide-theme-borders", "liquid-glass-blur-mode",
-                   "dual-kawase-mode",
+                   "liquid-glass-strength", "liquid-glass-edge-size", "liquid-glass-rim-width", "liquid-glass-falloff", "liquid-glass-gloss", "liquid-glass-backdrop-zoom", "liquid-glass-shadow", "liquid-glass-rgb-fringing", "liquid-glass-texture-repeat",
                    "additional-settings-label"]
       },
 
@@ -76,7 +75,7 @@
 
       "about-section" : {
          "type" : "section",
-         "title" : "About Blur Cinnamon",
+         "title" : "About CinnaFrost",
          "keys" : ["about-text"]
       }
    },
@@ -142,7 +141,7 @@
       "file" : "CustomWidgets.py",
       "widget" : "LabelWithTooltip",
       "description" : "💡 You must configure your Desklets to be transparent! (see tooltip)",
-      "tooltip": "In order for Blur Cinnamon Desklet effects to be visible, a Desklets background must be transparent. This allows the blur effect to be visible below the Desklet. Most Desklets can be configured to have transparent backgrounds. On the Desktop, right-click on a Desklet, select the \"Configure...\" menu item to open a Desklet's configuration window.",
+      "tooltip": "In order for CinnaFrost Desklet effects to be visible, a Desklets background must be transparent. This allows the blur effect to be visible below the Desklet. Most Desklets can be configured to have transparent backgrounds. On the Desktop, right-click on a Desklet, select the \"Configure...\" menu item to open a Desklet's configuration window.",
       "dependency" : "enable-desklet-effects & component-selector=1"
    },
 
@@ -183,7 +182,7 @@
       "type" : "custom",
       "file" : "CustomWidgets.py",
       "widget" : "About",
-      "description" : "\n<b>Bringing your style into focus</b>\nVersion: ext-version\n\nDeveloped by: Kevin Langman and <a href=\"https://github.com/klangman/BlurCinnamon/graphs/contributors\">contributors</a>\n<a href=\"https://github.com/klangman/BlurCinnamon\">Github</a> / <a href=\"https://github.com/klangman/BlurCinnamon/issues/new\">Report an issue</a> / <a href=\"https://cinnamon-spices.linuxmint.com/extensions/view/104\">Website</a>\n\nThe rounded corners, Gaussian, Monte Carlo and Liquid Glass effects\nare based on Blur-my-shell code by aunetx and contributors <a href=\"https://github.com/aunetx/blur-my-shell\">Github</a> / <a href=\"https://ko-fi.com/aunetx\">Ko-fi</a>\n\nThe Dual Kawase effect was written by <a href=\"https://github.com/Lucas-X-A\">Lucas-X-A</a>\n\nThe Overview effect is partially based on the BlurOverview extension by nailfarmer\nThe Blur Cinnamon icon was designed by <a href=\"https://github.com/Selinaru\">Selinaru</a>",
+      "description" : "\n<b>CinnaFrost — Bringing your style into focus</b>\nVersion: ext-version\n\nMaintained by: <a href=\"https://github.com/tylerlmelton/CinnaFrost\">tylerlmelton</a>\nForked from Blur Cinnamon by Kevin Langman and <a href=\"https://github.com/klangman/BlurCinnamon/graphs/contributors\">contributors</a>\n\nThe rounded corners, Gaussian, Monte Carlo and Liquid Glass effects\nare based on Blur-my-shell code by aunetx and contributors <a href=\"https://github.com/aunetx/blur-my-shell\">Github</a> / <a href=\"https://ko-fi.com/aunetx\">Ko-fi</a>\n\nThe Dual Kawase effect was written by <a href=\"https://github.com/Lucas-X-A\">Lucas-X-A</a>\n\nThe Overview effect is partially based on the BlurOverview extension by nailfarmer\nThe extension icon was designed by <a href=\"https://github.com/Selinaru\">Selinaru</a>",
       "icon" : "/icon.png"
    },
 
@@ -244,7 +243,7 @@
    "enable-desklet-effects" : {
       "type": "switch",
       "description": "Desklets",
-      "tooltip": "Apply effects to Desklet backgrounds. Desklets must be setup to be transparent in order for the Blur Cinnamon effects to be visible.",
+      "tooltip": "Apply effects to Desklet backgrounds. Desklets must be setup to be transparent in order for the CinnaFrost effects to be visible.",
       "default": false
    },
    "enable-osd-effects" : {
@@ -528,7 +527,7 @@
         "step" : 0.1,
         "dependency" : "blurType>1",
         "tooltip": "Adjusts the intensity of the blur effect by changing the radius use by the effect.",
-        "default": 20
+        "default": 9
     },
 
     "saturation": {
@@ -560,8 +559,7 @@
         "default": 0,
         "options": {
             "Monte Carlo": 0,
-            "Liquid Glass": 1,
-            "Dual Kawase": 2
+            "Liquid Glass": 1
         },
         "description": "Additional settings for",
         "tooltip": "Choose which effect's additional settings to show and edit."
@@ -611,7 +609,7 @@
         "description": "Refraction scale",
         "min": 0,
         "max": 1,
-        "default": 1.0,
+        "default": 0.42,
         "step": 0.01,
         "dependency" : "effect-specific-type=1",
         "tooltip": "How strongly the glass bends the sampled blur texture."
@@ -623,8 +621,8 @@
         "widget" : "CompactScale",
         "description": "Bezel width",
         "min": 1,
-        "max": 200,
-        "default": 32,
+        "max": 100,
+        "default": 22,
         "step": 1,
         "dependency" : "effect-specific-type=1",
         "tooltip": "How far the liquid-glass lens reaches inward from the edge."
@@ -640,20 +638,7 @@
         "default": 4.8,
         "step": 0.1,
         "dependency" : "effect-specific-type=1",
-        "tooltip": "How far the refraction eases inward from the glass edge. Limited by the corner radius on rounded surfaces; use Refraction reach to go further."
-    },
-
-    "liquid-glass-reach": {
-        "type" : "custom",
-        "file" : "CustomWidgets.py",
-        "widget" : "CompactScale",
-        "description": "Refraction reach",
-        "min": 0,
-        "max": 150,
-        "default": 0,
-        "step": 1,
-        "dependency" : "effect-specific-type=1",
-        "tooltip": "How far the refraction bends inward past the corner radius without creasing (0 keeps it at the rim). On rounded surfaces it has no effect until it is larger than the corner radius; on square corners, until it is larger than the rim."
+        "tooltip": "How far the refraction eases inward from the glass edge."
     },
 
     "liquid-glass-falloff": {
@@ -663,10 +648,10 @@
         "description": "Glass thickness",
         "min": 0.25,
         "max": 8,
-        "default": 1.50,
+        "default": 2.4,
         "step": 0.05,
         "dependency" : "effect-specific-type=1",
-        "tooltip": "Depth used by the refraction edge profile."
+        "tooltip": "Depth used by the Snell-style refraction profile."
     },
 
     "liquid-glass-gloss": {
@@ -676,62 +661,10 @@
         "description": "Fresnel glare",
         "min": 0,
         "max": 1,
-        "default": 1.0,
+        "default": 0.55,
         "step": 0.01,
         "dependency" : "effect-specific-type=1",
-        "tooltip": "Strength of the directional fresnel glare along the glass edges."
-    },
-
-    "liquid-glass-specular-strength": {
-        "type" : "custom",
-        "file" : "CustomWidgets.py",
-        "widget" : "CompactScale",
-        "description": "Specular glare",
-        "min": 0,
-        "max": 1,
-        "default": 0.10,
-        "step": 0.01,
-        "dependency" : "effect-specific-type=1",
-        "tooltip": "Strength of the white specular highlight along the lit glass edges (0 disables it)."
-    },
-
-    "liquid-glass-glare-direction": {
-        "type": "combobox",
-        "default": "auto",
-        "options": {
-            "Automatic (panels light the edge facing the desktop)": "auto",
-            "From above": "above",
-            "All edges": "all"
-        },
-        "description": "Glare direction",
-        "dependency" : "effect-specific-type=1",
-        "tooltip": "Which edges of the glass catch the Fresnel and Specular glare. Automatic lights the edge of each panel that faces the desktop, and lights everything else from above. From above lights the top and bottom edges of everything. All edges lights all four sides, fading out at two opposite corners."
-    },
-
-    "liquid-glass-edge-shadow": {
-        "type" : "custom",
-        "file" : "CustomWidgets.py",
-        "widget" : "CompactScale",
-        "description": "Edge border",
-        "min": 0,
-        "max": 1,
-        "default": 0.70,
-        "step": 0.01,
-        "dependency" : "effect-specific-type=1",
-        "tooltip": "Thin dark outline along the straight edges that the glare doesn't light, defining the glass on light backgrounds."
-    },
-
-    "liquid-glass-edge-glow": {
-        "type" : "custom",
-        "file" : "CustomWidgets.py",
-        "widget" : "CompactScale",
-        "description": "Edge glow",
-        "min": 0,
-        "max": 1,
-        "default": 0.50,
-        "step": 0.01,
-        "dependency" : "effect-specific-type=1",
-        "tooltip": "Strength of the colored light picked up by the glass edge from vibrant content behind it."
+        "tooltip": "Strength of the Schlick fresnel rim glare from the glass edge."
     },
 
     "liquid-glass-backdrop-zoom": {
@@ -754,7 +687,7 @@
         "description": "Inner shadow",
         "min": 0,
         "max": 1,
-        "default": 0.30,
+        "default": 0.28,
         "step": 0.01,
         "dependency" : "effect-specific-type=1",
         "tooltip": "Darkens the lower and inner edge for a deeper glass surface."
@@ -767,7 +700,7 @@
         "description": "Chromatic dispersion",
         "min": 0,
         "max": 1,
-        "default": 0.15,
+        "default": 0.08,
         "step": 0.01,
         "dependency" : "effect-specific-type=1",
         "tooltip": "Physical per-channel refraction dispersion at the glass edge."
@@ -783,40 +716,6 @@
         "description": "Edge behavior",
         "dependency" : "effect-specific-type=1",
         "tooltip": "How texture coordinates outside the actor are sampled."
-    },
-
-    "liquid-glass-hide-theme-borders": {
-        "type": "switch",
-        "description": "Hide theme borders",
-        "default": true,
-        "dependency" : "effect-specific-type=1",
-        "tooltip": "Hide the theme's border on tooltips, popup menus, notifications, the OSD and the standard Alt-Tab switcher when they use Liquid Glass, so that it doesn't cover the lighting along the glass edge. Other blur types keep the theme's border. Has no effect on a component when its option to override some of the theme settings is disabled."
-    },
-
-    "liquid-glass-blur-mode": {
-        "type": "combobox",
-        "default": "auto",
-        "options": {
-            "Automatic (optimized pyramid where supported)": "auto",
-            "Optimized pyramid (where supported)": "pyramid",
-            "Legacy (full resolution)": "stable"
-        },
-        "description": "Blur implementation",
-        "dependency" : "effect-specific-type=1",
-        "tooltip": "Choose which Dual Kawase implementation is used for Liquid Glass backdrop blur. The optimized pyramid blurs at lower resolutions for better GPU performance with similar visual quality. Automatic uses it on Cinnamon versions where it is supported and falls back to the legacy full-resolution filter otherwise. Choose Legacy if you prefer the original behavior or notice visual issues."
-    },
-
-    "dual-kawase-mode": {
-        "type": "combobox",
-        "default": "auto",
-        "options": {
-            "Automatic (optimized pyramid where supported)": "auto",
-            "Optimized pyramid (where supported)": "pyramid",
-            "Legacy (full resolution)": "stable"
-        },
-        "description": "Dual Kawase implementation",
-        "dependency" : "effect-specific-type=2",
-        "tooltip": "Choose which Dual Kawase implementation is used by Dual Kawase blur. The optimized pyramid blurs at lower resolutions for better GPU performance with similar visual quality. Automatic uses it on Cinnamon versions where it is supported and falls back to the legacy full-resolution filter otherwise. Choose Legacy if you prefer the original behavior or notice visual issues."
     },
 
     "overview-opacity": {
@@ -864,7 +763,7 @@
         "step" : 0.1,
         "dependency" : "enable-overview-effects & component-selector=6 & overview-blurType>1 & enable-overview-override",
         "tooltip": "Adjusts the intensity of the blur effect by changing the radius use by the effect.",
-        "default": 20
+        "default": 9
     },
 
     "overview-saturation": {
@@ -938,7 +837,7 @@
         "max" : 100,
         "step" : 0.1,
         "tooltip": "Adjusts the intensity of the blur effect by changing the radius use by the effect.",
-        "default": 20,
+        "default": 9,
         "dependency" : "enable-expo-effects & component-selector=3 & expo-blurType>1 & enable-expo-override"
     },
 
@@ -1254,7 +1153,7 @@
         "default": 2,
         "dependency" : "enable-desktop-effects & component-selector=2 & desktop-blurType>1 & enable-desktop-override"
     },
-
+    
     "notification-opacity" : {
         "type" : "custom",
         "file" : "CustomWidgets.py",
@@ -1305,7 +1204,7 @@
         "max" : 100,
         "step" : 0.1,
         "tooltip": "Adjusts the intensity of the blur effect by changing the radius use by the effect.",
-        "default": 20,
+        "default": 9,
         "dependency" : "enable-notification-effects & component-selector=5 & notification-blurType>1 & notification-blurType!=3 & enable-notification-override"
     },
 
@@ -1416,7 +1315,7 @@
         "max" : 100,
         "step" : 0.1,
         "tooltip": "Adjusts the intensity of the blur effect by changing the radius use by the effect.",
-        "default": 20,
+        "default": 9,
         "dependency" : "enable-appswitcher-effects & component-selector=0 & appswitcher-blurType>1 & enable-appswitcher-override"
     },
 
@@ -1496,7 +1395,7 @@
         "max" : 100,
         "step" : 0.1,
         "tooltip": "Adjusts the intensity of the blur effect by changing the radius use by the effect.",
-        "default": 20,
+        "default": 9,
         "dependency" : "enable-tooltips-effects & component-selector=8 & tooltips-blurType>1 & tooltips-blurType!=3 & enable-tooltips-override"
     },
 
@@ -1744,9 +1643,9 @@
     "windows-compiz-mitigation": {
         "type": "switch",
         "default": true,
-        "description": "Disable \"Compiz\" effects for windows with Blur Cinnamon effects",
+        "description": "Disable \"Compiz\" effects for windows with CinnaFrost effects",
         "dependency" : "enable-window-effects & component-selector=9",
-        "tooltip": "When enabled, the window moving effect created by the \"Compiz windows effect\" extension will be disabled for windows with Blur Cinnamon effects applied. This option will have no effect unless the \"Compiz window effect\" extension is installed and active."
+        "tooltip": "When enabled, the window moving effect created by the \"Compiz windows effect\" extension will be disabled for windows with CinnaFrost effects applied. This option will have no effect unless the \"Compiz window effect\" extension is installed and active."
     },
 
     "windows-atrifact-mitigation": {
@@ -1762,15 +1661,15 @@
         "default": false,
         "description": "Make windows opaque when maximized or full-screen",
         "dependency" : "enable-window-effects & component-selector=9",
-        "tooltip": "When enabled, windows with Blur Cinnamon effects will be made fully opaque while they are maximized or full-screen, ignoring the \"Opacity\" setting in the table above. The configured opacity is restored once the window is no longer maximized or full-screen."
+        "tooltip": "When enabled, windows with CinnaFrost effects will be made fully opaque while they are maximized or full-screen, ignoring the \"Opacity\" setting in the table above. The configured opacity is restored once the window is no longer maximized or full-screen."
     },
 
     "windows-titlebar-blur": {
         "type": "switch",
         "default": false,
-        "description": "Blur window title bars drawn by Cinnamon (X11, please read tooltip)",
+        "description": "Blur window title bars (please read tooltip)",
         "dependency" : "enable-window-effects & component-selector=9 & !is-wayland",
-        "tooltip": "When enabled, the title bar area of windows whose title bar is drawn by Cinnamon (using the window border theme) will be blurred. Applications that draw their own title bar or header bar (most GNOME style GTK3 applications, and GTK4 applications) are not blurred. This behaves like \"Default window settings\" entry above and even uses its settings, but with this option only title bar areas are blurred rather than the entire window. Note: To make the title bars semi-transparent so the blur is visible, this option adds an @import line to the top of ~/.config/gtk-3.0/gtk.css. Cinnamon reads that file when it starts, so restart Cinnamon after changing this option. If you added your own title bar CSS to gtk.css from the Blur Cinnamon website, remove it."
+        "tooltip": "When enabled, the title bar area under most windows will be blurred excluding GTK4 windows and windows with custom title bars. This behaves like \"Default window settings\" entry above and even uses its settings, but with this option only title bar areas are blurred rather than the entire window. Note: The title bar blurring will only be visible when the title bars are configured to be semi-transparent which MUST be done using CSS."
     },
 
     "windows-rounded-corners-sync": {
@@ -1778,7 +1677,7 @@
         "default": true,
         "description": "Match the corner radius set by the \"Rounded Corners\" extension",
         "dependency" : "enable-window-effects & component-selector=9",
-        "tooltip": "When enabled, windows rounded by the \"Rounded Corners\" extension will use that extension's corner radius for their Blur Cinnamon effects instead of the corner settings in the table above. Windows, or the top/bottom corners of a window, that \"Rounded Corners\" is not rounding (e.g. maximized windows) still use the table settings. This option will have no effect unless the \"Rounded Corners\" extension is installed and active."
+        "tooltip": "When enabled, windows rounded by the \"Rounded Corners\" extension will use that extension's corner radius for their CinnaFrost effects instead of the corner settings in the table above. Windows, or the top/bottom corners of a window, that \"Rounded Corners\" is not rounding (e.g. maximized windows) still use the table settings. This option will have no effect unless the \"Rounded Corners\" extension is installed and active."
     },
 
     "desklets-auto": {
@@ -1786,7 +1685,7 @@
         "default": true,
         "description": "Automatically enable effects for newly added Desklets",
         "dependency" : "enable-desklet-effects & component-selector=1 & enable-desklets-unique-settings & enable-desklets-override",
-        "tooltip": "When enabled, new Desklets added to the desktop will automatically have Blur Cinnamon effects applied. When disabled, Desklets will only have effects applied when manually enabled in the table below. By default the settings applied to new Desklets will be the generic effect settings."
+        "tooltip": "When enabled, new Desklets added to the desktop will automatically have CinnaFrost effects applied. When disabled, Desklets will only have effects applied when manually enabled in the table below. By default the settings applied to new Desklets will be the generic effect settings."
     },
 
     "desklets-list": {

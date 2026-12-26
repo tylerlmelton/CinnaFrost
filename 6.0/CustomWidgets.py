@@ -11,7 +11,7 @@ from xapp.SettingsWidgets import SettingsWidget, SettingsLabel
 from gi.repository import Gio, Gtk, Gdk, GdkPixbuf, GLib, Pango
 import gettext
 
-UUID = "BlurCinnamon@klangman"
+UUID = "CinnaFrost@tylerlmelton"
 gettext.bindtextdomain(UUID, GLib.get_home_dir() + "/.local/share/locale")
 
 def _(text):
