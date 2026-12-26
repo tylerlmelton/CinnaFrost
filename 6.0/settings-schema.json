@@ -208,7 +208,7 @@
       "type": "switch",
       "description": "Popup Menus  (Please read tooltip)",
       "tooltip": "Apply effects to panel popup menus. This option is intended for the Cinnamon (6.4) and Mint-Y dark desktop themes but might work well with other themes. Light themes are unlikely to give good results but might be made to work with some creative use of the tint color settings and an appropriate background image. It overrides some theme settings to achieve a (semi-)transparent menu so that the blurred background is visible.",
-      "default": false
+      "default": true
    },
    "enable-desktop-effects" : {
       "type": "switch",
@@ -220,7 +220,7 @@
       "type": "switch",
       "description": "Notification popups (Please read tooltip)",
       "tooltip": "Apply effects to the notification popups. This option has been tested with the Cinnamon (6.4) and Mint-Y dark desktop themes but might work will with other themes. It overrides some theme settings to achieve a (semi-)transparent Notification popup window so that the blurred background is visible.",
-      "default": false
+      "default": true
    },
    "enable-appswitcher-effects" : {
       "type": "switch",
@@ -232,7 +232,7 @@
       "type": "switch",
       "description": "Panel tooltips (Please read tooltip)",
       "tooltip": "Apply effects to the panel tooltip backgrounds. It overrides some theme settings to achieve a (semi-)transparent tooltip so that the blurred background is visible.",
-      "default": false
+      "default": true
    },
    "enable-window-effects" : {
       "type": "switch",
@@ -244,13 +244,13 @@
       "type": "switch",
       "description": "Desklets",
       "tooltip": "Apply effects to Desklet backgrounds. Desklets must be setup to be transparent in order for the CinnaFrost effects to be visible.",
-      "default": false
+      "default": true
    },
    "enable-osd-effects" : {
       "type": "switch",
       "description": "On-screen display",
       "tooltip": "Apply effects to the on-screen display (OSD) background. The OSD is used when changing volumn using the media keys, changing the screen brightness, and switching workspaces.",
-      "default": false
+      "default": true
    },
 
     "focused-window-backlight": {
@@ -479,7 +479,7 @@
         "description": "Tint strength (%)",
         "min": 0,
         "max": 100,
-        "default": 40,
+        "default": 64,
         "step": 1
     },
 
@@ -527,7 +527,7 @@
         "step" : 0.1,
         "dependency" : "blurType>1",
         "tooltip": "Adjusts the intensity of the blur effect by changing the radius use by the effect.",
-        "default": 9
+        "default": 40.1
     },
 
     "saturation": {
@@ -551,7 +551,7 @@
         "max" : 10,
         "step" : 1,
         "tooltip": "Adds a fine grain to the blur that hides the bands its smooth gradients would otherwise show. Raise it if bands still show, for example through a translucent window, or set it to 0 to turn it off.",
-        "default": 2
+        "default": 10
     },
 
     "effect-specific-type": {
