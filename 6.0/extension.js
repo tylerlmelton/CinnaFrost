@@ -5914,13 +5914,28 @@ class BlurTooltips extends BlurBase {
       return [settings.tooltipOpacity, settings.tooltipBlendColor, settings.tooltipBlurType, settings.tooltipRadius, settings.tooltipSaturation, settings.tooltipGrain];
    }
 
+   _isLightTooltip() {
+      if (!settings.autoAdaptLightTheme || settings.tooltipsOverride || !themeLuminanceTracker)
+         return false;
+      return themeLuminanceTracker.isSurfaceLight("panel");
+   }
+
+   _getTooltipSettings() {
+      let values = this._getSettings(settings.tooltipsOverride);
+      if (!this._isLightTooltip())
+         return values;
+      let adapted = values.slice();
+      adapted[0] = settings.lightOpacity;
+      adapted[1] = settings.lightBlendColor;
+      return adapted;
+   }
+
    _blurTooltip(actor) {
       if (this._tooltipActor)
          this._unblurTooltip(this._tooltipActor);
 
-      let [opacity, blendColor, blurType, radius, saturation, grain] = this._adaptSettingsForSurface(
-         this._getSettings(settings.tooltipsOverride), "tooltip", actor, settings.tooltipsOverride
-      );
+      let isLightTooltip = this._isLightTooltip();
+      let [opacity, blendColor, blurType, radius, saturation, grain] = this._getTooltipSettings();
       // Settings are re-read fresh on every show (tooltips are ephemeral, unlike the classes with a
       // live updateEffects() dispatcher), so a blur-type change since the last show is handled right
       // here: rebuild rather than migrate the actor tree in place whenever this background has to
@@ -5951,9 +5966,12 @@ class BlurTooltips extends BlurBase {
 
       try {
          if (settings.allowTransparentColorTooltips) {
+            let lightTooltipStyle = isLightTooltip
+               ? " color: #1a1a1a; border: 1px solid rgba(0, 0, 0, 0.10);"
+               : "";
             actor.set_style(
                "background-gradient-direction: vertical; background-gradient-start: transparent; " +
-               "background-gradient-end: transparent;    background: transparent;"
+               "background-gradient-end: transparent;    background: transparent;" + lightTooltipStyle
             );
          }
 
