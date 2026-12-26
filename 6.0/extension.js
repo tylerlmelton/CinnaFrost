@@ -141,6 +141,9 @@ function getBackgroundParent() {
 const PANEL_TRANSPARENT_STYLE = "border-image: none;  border-color: transparent;  box-shadow: 0 0 transparent; " +
                                 "background-gradient-direction: vertical; background-gradient-start: transparent; " +
                                 "background-gradient-end: transparent;    background: transparent; ";
+const PANEL_TRANSPARENT_STYLE_LIGHT = "border-image: none;  border-color: rgba(0, 0, 0, 0.10);  box-shadow: 0 0 transparent; " +
+                                      "background-gradient-direction: vertical; background-gradient-start: transparent; " +
+                                      "background-gradient-end: transparent;    background: transparent; ";
 
 // Style class added to blurred (transparent) panels so the generated hover stylesheet only affects those panels.
 // Each generated stylesheet uses a new class (prefix + serial number): Cinnamon's St doesn't flush its cache of
@@ -201,6 +204,7 @@ let metaData;
 let cloneManager;
 let wallpaperTracker = null;
 let screenSizeTracker = null;
+let themeLuminanceTracker = null;
 
 var blurClassicSwitcherThis;
 var blurPanelsThis;
@@ -2202,6 +2206,169 @@ class ScreenSizeTracker {
    }
 }
 
+function colorLuminance(color) {
+   return (0.299 * color.red + 0.587 * color.green + 0.114 * color.blue) / 255.0;
+}
+
+class ThemeLuminanceTracker {
+   constructor(onChanged) {
+      this._onChanged = onChanged;
+      this._cache = new Map();
+      this._signalManager = new SignalManager.SignalManager(null);
+      this._changeIdleId = 0;
+      this._themeContext = St.ThemeContext.get_for_stage(global.stage);
+      this._signalManager.connect(this._themeContext, "changed", () => this._handleThemeChanged());
+      try {
+         this._cinnamonThemeSettings = new Gio.Settings({ schema_id: "org.cinnamon.theme" });
+         this._signalManager.connect(this._cinnamonThemeSettings, "changed::name", () => this._handleThemeChanged());
+      } catch (e) {
+         this._cinnamonThemeSettings = null;
+      }
+      try {
+         let schemaSource = Gio.SettingsSchemaSource.get_default();
+         if (schemaSource && schemaSource.lookup("org.x.apps.portal", true)) {
+            this._portalSettings = new Gio.Settings({ schema_id: "org.x.apps.portal" });
+            this._signalManager.connect(this._portalSettings, "changed::color-scheme", () => this._handleThemeChanged());
+         }
+      } catch (e) {
+         this._portalSettings = null;
+      }
+   }
+
+   _handleThemeChanged() {
+      this._cache.clear();
+      if (this._changeIdleId)
+         return;
+      // Coalesce rapid theme/portal signals and let St finish rebuilding theme nodes
+      this._changeIdleId = Mainloop.idle_add(() => {
+         this._changeIdleId = 0;
+         this._cache.clear();
+         if (this._onChanged)
+            this._onChanged();
+         return false;
+      });
+   }
+
+   _detectFromThemeNode(node) {
+      if (!node) return null;
+      try {
+         let bg = node.get_background_color();
+         if (bg && bg.alpha >= 30)
+            return colorLuminance(bg) >= 0.5;
+         let [gradType, gradStart, gradEnd] = node.get_background_gradient();
+         if (gradType !== St.GradientType.NONE) {
+            if (gradStart && gradStart.alpha >= 30)
+               return colorLuminance(gradStart) >= 0.5;
+            if (gradEnd && gradEnd.alpha >= 30)
+               return colorLuminance(gradEnd) >= 0.5;
+         }
+         // If background is transparent/image-only, infer from foreground text color:
+         // dark text (luminance < 0.5) sits on a light surface.
+         let fg = node.get_foreground_color();
+         if (fg && fg.alpha >= 128)
+            return colorLuminance(fg) < 0.5;
+      } catch (e) {
+         return null;
+      }
+      return null;
+   }
+
+   _probeStyle(styleClass, name = null) {
+      let key = `${styleClass || ""}#${name || ""}`;
+      if (this._cache.has(key))
+         return this._cache.get(key);
+      let result = null;
+      if (global.stage) {
+         let props = { reactive: false, opacity: 0, width: 0, height: 0 };
+         if (styleClass) props.style_class = styleClass;
+         if (name) props.name = name;
+         let probe = new St.Widget(props);
+         try {
+            global.stage.add_child(probe);
+            probe.ensure_style();
+            result = this._detectFromThemeNode(probe.get_theme_node());
+         } catch (e) {
+            result = null;
+         } finally {
+            if (probe.get_parent()) probe.get_parent().remove_child(probe);
+            probe.destroy();
+         }
+      }
+      this._cache.set(key, result);
+      return result;
+   }
+
+   _detectGlobalIsLight() {
+      if (this._cache.has("__global__"))
+         return this._cache.get("__global__");
+      let isLight = false;
+      let decided = false;
+      try {
+         if (this._portalSettings) {
+            let scheme = this._portalSettings.get_string("color-scheme");
+            if (scheme === "prefer-light") { isLight = true; decided = true; }
+            else if (scheme === "prefer-dark") { isLight = false; decided = true; }
+         }
+      } catch (e) {}
+      if (!decided) {
+         try {
+            if (this._cinnamonThemeSettings) {
+               let name = (this._cinnamonThemeSettings.get_string("name") || "").toLowerCase();
+               if (name.includes("dark")) { isLight = false; decided = true; }
+               else if (name.includes("light")) { isLight = true; decided = true; }
+            }
+         } catch (e) {}
+      }
+      this._cache.set("__global__", isLight);
+      return isLight;
+   }
+
+   isSurfaceLight(surfaceKey, actor = null) {
+      // 1. Check the actor's own opaque/semi-opaque background first (e.g. custom-styled cards like .fluent-card)
+      if (actor && typeof actor.get_theme_node === "function" && actor.get_stage()) {
+         try {
+            let node = actor.get_theme_node();
+            let bg = node.get_background_color();
+            if (bg && bg.alpha >= 30)
+               return colorLuminance(bg) >= 0.5;
+            let [gradType, gradStart] = node.get_background_gradient();
+            if (gradType !== St.GradientType.NONE && gradStart && gradStart.alpha >= 30)
+               return colorLuminance(gradStart) >= 0.5;
+         } catch (e) {}
+      }
+
+      // 2. Probe clean theme widgets for this surface type (unaffected by CinnaFrost's inline transparent styles)
+      const probes = {
+         panel:        [["panel-bottom", null], ["panel-top", null]],
+         menu:         [["menu", null], ["popup-menu-content", null], ["popup-menu", null]],
+         notification: [["notification", null], [null, "notification"]],
+         tooltip:      [[null, "Tooltip"], ["tooltip", null]],
+         osd:          [["osd-window", null], ["info-osd", null]],
+         switcher:     [["switcher-list", null], ["modal-dialog", null]],
+      };
+      let list = probes[surfaceKey] || [];
+      for (const [cls, name] of list) {
+         let res = this._probeStyle(cls, name);
+         if (res !== null)
+            return res;
+      }
+
+      // 3. Fallback to global portal / Cinnamon theme name
+      return this._detectGlobalIsLight();
+   }
+
+   destroy() {
+      if (this._changeIdleId) {
+         Mainloop.source_remove(this._changeIdleId);
+         this._changeIdleId = 0;
+      }
+      this._signalManager.disconnectAllSignals();
+      this._cache.clear();
+      this._cinnamonThemeSettings = null;
+      this._portalSettings = null;
+   }
+}
+
 class BlurBase {
    static cornerEffectCache     = [];
    static gaussianEffectCache   = [];
@@ -2362,6 +2529,21 @@ class BlurBase {
       } else {
          return this._getGenericSettings();
       }
+   }
+
+   _isSurfaceLight(surfaceKey, actor = null, isOverridden = false) {
+      if (!settings.autoAdaptLightTheme || isOverridden || !themeLuminanceTracker)
+         return false;
+      return themeLuminanceTracker.isSurfaceLight(surfaceKey, actor);
+   }
+
+   _adaptSettingsForSurface(settingsArray, surfaceKey, actor = null, isOverridden = false) {
+      if (!this._isSurfaceLight(surfaceKey, actor, isOverridden))
+         return settingsArray;
+      let adapted = settingsArray.slice();
+      adapted[0] = settings.lightOpacity;
+      adapted[1] = settings.lightBlendColor;
+      return adapted;
    }
 
    _isDynamicEffectActive(background) {
@@ -3155,7 +3337,7 @@ class BlurOSD extends BlurBase {
          return;
       }
 
-      const values = this._getSettings(settings.osdOverride);
+      const values = this._adaptSettingsForSurface(this._getSettings(settings.osdOverride), "osd", actor, settings.osdOverride);
       const [opacity, blendColor, blurType, radius, saturation, grain] = values;
       const useViewport = this._wantsViewport(blurType);
       let state = this._states.get(osd);
@@ -3352,7 +3534,7 @@ class BlurClassicSwitcher extends BlurBase {
          }
 
          // Create the effects and the background actor to apply to effects to
-         let [opacity, blendColor, blurType, radius, saturation, grain] = this._getSettings(settings.appswitcherOverride);
+         let [opacity, blendColor, blurType, radius, saturation, grain] = this._adaptSettingsForSurface(this._getSettings(settings.appswitcherOverride), "switcher", actor, settings.appswitcherOverride);
          this._blurType = blurType
          let useViewport = this._wantsViewport(blurType);
          this._background = this._createBackgroundAndEffects(opacity, blendColor, blurType, radius, saturation, grain, getBackgroundParent(), 10, true, true, useViewport);
@@ -3780,7 +3962,10 @@ class BlurPanels extends BlurBase {
       let transparent = settings.allowTransparentColorPanels && blurredPanel.transparent !== false;
       if (transparent) {
          if (style.length && !style.trim().endsWith(";")) style += ";";
-         style += (style.length ? " " : "") + PANEL_TRANSPARENT_STYLE + (blurredPanel.customCSS || "");
+         let panelStyle = this._isSurfaceLight("panel", null, settings.panelsOverride)
+            ? PANEL_TRANSPARENT_STYLE_LIGHT
+            : PANEL_TRANSPARENT_STYLE;
+         style += (style.length ? " " : "") + panelStyle + (blurredPanel.customCSS || "");
       }
       St.Widget.prototype.set_style.call(panel.actor, style.length ? style : null);
       // Only transparent panels get the dimmed hover (see _updateHoverStylesheet). This runs every frame while some
@@ -3821,7 +4006,10 @@ class BlurPanels extends BlurBase {
    }
 
    _buildHoverCss() {
-      let color = this._getColor(settings.dimPanelHoverColor, settings.dimPanelHoverOpacity);
+      let isLightPanel = this._isSurfaceLight("panel", null, settings.panelsOverride);
+      let hoverColor = isLightPanel ? "rgb(0,0,0)" : settings.dimPanelHoverColor;
+      let hoverOpacity = isLightPanel ? Math.min(settings.dimPanelHoverOpacity, 12) : settings.dimPanelHoverOpacity;
+      let color = this._getColor(hoverColor, hoverOpacity);
       let rgba = `rgba(${color.red}, ${color.green}, ${color.blue}, ${(color.alpha/255).toFixed(3)})`;
       // Prefix with the panel actor's name (e.g. "#panel") as well as our class, so we out-rank theme rules that use
       // the id (an id beats any number of classes in CSS specificity)
@@ -4356,13 +4544,13 @@ class BlurPanels extends BlurBase {
                if (uniqueSetting.override) {
                   return [uniqueSetting.opacity, uniqueSetting.color, uniqueSetting.blurtype, uniqueSetting.radius, uniqueSetting.saturation, uniqueSetting.grain ?? DEFAULT_TABLE_GRAIN, uniqueSetting.customCSS];
                } else {
-                  return [...this._getGenericSettings(), ""]
+                  return [...this._adaptSettingsForSurface(this._getGenericSettings(), "panel", null, false), ""]
                }
             }
          }
          return null;
       } else {
-         return [...this._getSettings(settings.panelsOverride), ""];
+         return [...this._adaptSettingsForSurface(this._getSettings(settings.panelsOverride), "panel", null, settings.panelsOverride), ""];
       }
    }
 
@@ -4700,14 +4888,28 @@ class BlurPopupMenus extends BlurBase {
       return false;
    }
 
+   _getAccentColorForMenu(menu) {
+      if (menu && menu._cinnaFrostIsLight)
+         return this._getColor("rgb(0,0,0)", Math.round(settings.popupAccentOpacity * 0.14));
+      return this._accentColor;
+   }
+
    _onOpenStateChanged(menu, open) {
       if (open) {
          this._cancelAccentActorsScan(this._currentMenu);
          this._clearTargetSignals();
          debugMsg( `Applying setting to new popup menu: ${menu}` );
-         let [opacity, blendColor, blurType, radius, saturation] = this._getSettings(settings.popupOverride);
          let targets = this._getMenuTargets(menu);
          let isMultiCard = targets.length > 0;
+         let probeActor = isMultiCard ? targets[0] : menu.box;
+         let isLightMenu = this._isSurfaceLight("menu", probeActor, settings.popupOverride);
+         if (menu._cinnaFrostIsLight !== isLightMenu) {
+            menu._cinnaFrostIsLight = isLightMenu;
+            menu._cinnaFrostChangeCount = -1; // Force accent restyle on light/dark flip
+         }
+         let [opacity, blendColor, blurType, radius, saturation] = this._adaptSettingsForSurface(
+            this._getSettings(settings.popupOverride), "menu", probeActor, settings.popupOverride
+         );
 
          if (settings.allowTransparentColorPopup) {
             // Has some CinnaFrost settings changed since we last opened this menu?
@@ -4768,10 +4970,19 @@ class BlurPopupMenus extends BlurBase {
             this._hideSlot(this._slots[i]);
 
          let isDynamic = isDynamicBlurType(blurType);
+         let dimmerColor = this._getColor(blendColor, opacity);
          for (let i = 0; i < activeCount; i++) {
             let slot = this._slots[i];
-            if (isMultiCard)
+            if (isMultiCard) {
+               let [cardOpacity, cardBlendColor] = this._adaptSettingsForSurface(
+                  [opacity, blendColor, blurType, radius, saturation], "menu", targets[i], settings.popupOverride
+               );
+               if (slot.background._cinnaFrostDimmer)
+                  slot.background._cinnaFrostDimmer.set_background_color(this._getColor(cardBlendColor, cardOpacity));
                this._applyTargetCornerRadius(targets[i], slot);
+            } else if (slot.background._cinnaFrostDimmer) {
+               slot.background._cinnaFrostDimmer.set_background_color(dimmerColor);
+            }
             // Make the background visible but zero size initially, let the paint signal re-clip the background as needed
             this._applyBackgroundClip(slot.background, slot.viewport, 0, 0, 0, 0);
             slot.background.show();
@@ -4832,24 +5043,25 @@ class BlurPopupMenus extends BlurBase {
 
    _reapplyMenuStyle(menu, color) {
       if (menu.box._cinnaFrostData) {
-         this._reapplyActorChildrenStyle(menu.actor);
+         this._reapplyActorChildrenStyle(menu.actor, this._getAccentColorForMenu(menu));
          // menu.box will have been detected as an accent actor, this will reset the menu.box to the correct color
          this._applyActorStyle(menu.box, color);
       }
    }
 
-   _reapplyActorChildrenStyle(actor) {
+   _reapplyActorChildrenStyle(actor, accentColor = this._accentColor) {
       let children = actor.get_children();
       for (let i=0 ; i < children.length ; i++ ) {
          if (children[i]._cinnaFrostData) {
-            this._applyActorStyle(children[i], this._accentColor);
+            this._applyActorStyle(children[i], accentColor);
          }
-         this._reapplyActorChildrenStyle(children[i]);
+         this._reapplyActorChildrenStyle(children[i], accentColor);
       }
    }
 
    _reapplyAccentActorsStyle(menu) {
-      menu._cinnaFrostAccentActors.forEach( (child) => this._applyActorStyle(child, this._accentColor) );
+      let accentColor = this._getAccentColorForMenu(menu);
+      menu._cinnaFrostAccentActors.forEach( (child) => this._applyActorStyle(child, accentColor) );
    }
 
    _applyActorStyle(actor, color) {
@@ -4973,13 +5185,14 @@ class BlurPopupMenus extends BlurBase {
    _findAccentActors(menu, actor) {
       if (!menu._cinnaFrostAccentActors)
          menu._cinnaFrostAccentActors = []
+      let accentColor = this._getAccentColorForMenu(menu);
       let children = actor.get_children();
       for (let i=0 ; i < children.length ; i++ ) {
          let child = children[i];
          if (child._cinnaFrostData === undefined) {
             if (child instanceof St.Entry && !(child.get_parent() instanceof St.BoxLayout && child.get_parent().get_parent() instanceof St.ScrollView)) {
                debugMsg( "found new entry accent actor" );
-               this._applyActorStyle(child, this._accentColor);
+               this._applyActorStyle(child, accentColor);
                menu._cinnaFrostAccentActors.push(child);
             } else if (child instanceof St.BoxLayout) {
                let styleClassName = child.get_style_class_name();
@@ -4989,7 +5202,7 @@ class BlurPopupMenus extends BlurBase {
                   const themeFilled = this._themeFillsBackground(child);
                   if (themeFilled) {
                      debugMsg( `found new menu accent actor: ${styleClassName}` );
-                     this._applyActorStyle(child, this._accentColor);
+                     this._applyActorStyle(child, accentColor);
                      menu._cinnaFrostAccentActors.push(child);
                   } else if (themeFilled === false) {
                      debugMsg( `theme does not paint ${styleClassName}, skipping accent` );
@@ -5000,13 +5213,13 @@ class BlurPopupMenus extends BlurBase {
                let name = child.get_name();
                if (name && name.indexOf("notification") !== -1) {
                   debugMsg( "found new notification accent actor" );
-                  this._applyActorStyle(child, this._accentColor);
+                  this._applyActorStyle(child, accentColor);
                   menu._cinnaFrostAccentActors.push(child);
                }
             } else if (child instanceof St.ScrollView) {
                let name = child.get_name();
                if (name && name === "menu-search-entry") { // Used by PanelTranslator
-                  this._applyActorStyle(child, this._accentColor);
+                  this._applyActorStyle(child, accentColor);
                   menu._cinnaFrostAccentActors.push(child);
                }
             } else {
@@ -5098,10 +5311,18 @@ class BlurPopupMenus extends BlurBase {
 
       if (this._currentMenu && this._currentMenu.isOpen) {
          let targets = this._getMenuTargets(this._currentMenu);
-         let activeCount = targets.length > 0 ? targets.length : 1;
+         let isMultiCard = targets.length > 0;
+         let activeCount = isMultiCard ? targets.length : 1;
+         let probeActor = isMultiCard ? targets[0] : this._currentMenu.box;
+         this._currentMenu._cinnaFrostIsLight = this._isSurfaceLight("menu", probeActor, settings.popupOverride);
          this._ensureSlots(activeCount);
          for (let i = 0; i < activeCount; i++) {
             let slot = this._slots[i];
+            let [slotOpacity, slotBlendColor] = this._adaptSettingsForSurface(
+               [opacity, blendColor, blurType, radius, saturation, grain], "menu", isMultiCard ? targets[i] : probeActor, settings.popupOverride
+            );
+            if (slot.background._cinnaFrostDimmer)
+               slot.background._cinnaFrostDimmer.set_background_color(this._getColor(slotBlendColor, slotOpacity));
             slot.background.show();
             if (slot.viewport) slot.viewport.show();
             if (isDynamicBlurType(blurType) && !this._isDynamicEffectActive(slot.background)) {
@@ -5428,7 +5649,10 @@ class BlurNotifications extends BlurBase {
       MessageTray.MessageTray.prototype._hideNotification = this._hideNotification;
 
       // Create the effects and the background actor to apply to effects to
-      let [opacity, blendColor, blurType, radius, saturation, grain] = this._getSettings(settings.notificationOverride);
+      let notifActor = this._activeNotificationData ? this._activeNotificationData.table : null;
+      let [opacity, blendColor, blurType, radius, saturation, grain] = this._adaptSettingsForSurface(
+         this._getSettings(settings.notificationOverride), "notification", notifActor, settings.notificationOverride
+      );
       this._blurType = blurType;
       let useViewport = this._wantsViewport(blurType);
       this._background = this._createBackgroundAndEffects(opacity, blendColor, blurType, radius, saturation, grain, getBackgroundParent(), 10, true, true, useViewport);
@@ -5451,7 +5675,10 @@ class BlurNotifications extends BlurBase {
    updateEffects() {
       this._cancelShowTimeout()
 
-      let [opacity, blendColor, blurType, radius, saturation, grain] = this._getSettings(settings.notificationOverride);
+      let notifActor = this._activeNotificationData ? this._activeNotificationData.table : null;
+      let [opacity, blendColor, blurType, radius, saturation, grain] = this._adaptSettingsForSurface(
+         this._getSettings(settings.notificationOverride), "notification", notifActor, settings.notificationOverride
+      );
 
       this._blurType = blurType;
       let wantsViewport = this._wantsViewport(blurType);
@@ -5524,11 +5751,14 @@ class BlurNotifications extends BlurBase {
    _blurNotification(actor, showFullscreenNotifications) {
       this._cancelShowTimeout();
       this._signalManager.disconnectAllSignals();
-      let blendColor = (settings.notificationOverride) ? settings.notificationBlendColor : settings.blendColor;
-      let opacity = (settings.notificationOverride) ? settings.notificationOpacity : settings.opacity;
-
       let button = actor.get_child();
       let table = button.get_child();
+      let [opacity, blendColor] = this._adaptSettingsForSurface(
+         this._getSettings(settings.notificationOverride), "notification", table, settings.notificationOverride
+      );
+      if (this._background && this._background._cinnaFrostDimmer) {
+         this._background._cinnaFrostDimmer.set_background_color(this._getColor(blendColor, opacity));
+      }
       //log( `Bluring the notification bin actor: ${actor}` );
       //log( `   button ${actor.get_child()}` );
       //log( `   table  ${actor.get_child().get_child()}` );
@@ -5666,7 +5896,9 @@ class BlurTooltips extends BlurBase {
       this.original_Tooltip_hide = Tooltips.Tooltip.prototype.hide;
       Tooltips.Tooltip.prototype.hide = this._hide_Tooltip;
 
-      let [opacity, blendColor, blurType, radius, saturation, grain] = this._getSettings(settings.tooltipsOverride);
+      let [opacity, blendColor, blurType, radius, saturation, grain] = this._adaptSettingsForSurface(
+         this._getSettings(settings.tooltipsOverride), "tooltip", null, settings.tooltipsOverride
+      );
       let useViewport = this._wantsViewport(blurType);
       this._background = this._createBackgroundAndEffects(opacity, blendColor, blurType, radius, saturation, grain, getBackgroundParent(), 10, true, true, useViewport);
       this._background._cinnaFrostName = "Tooltips";
@@ -5686,7 +5918,9 @@ class BlurTooltips extends BlurBase {
       if (this._tooltipActor)
          this._unblurTooltip(this._tooltipActor);
 
-      let [opacity, blendColor, blurType, radius, saturation, grain] = this._getSettings(settings.tooltipsOverride);
+      let [opacity, blendColor, blurType, radius, saturation, grain] = this._adaptSettingsForSurface(
+         this._getSettings(settings.tooltipsOverride), "tooltip", actor, settings.tooltipsOverride
+      );
       // Settings are re-read fresh on every show (tooltips are ephemeral, unlike the classes with a
       // live updateEffects() dispatcher), so a blur-type change since the last show is handled right
       // here: rebuild rather than migrate the actor tree in place whenever this background has to
@@ -7444,6 +7678,9 @@ class BlurSettings {
       this.bind('blurType',   'blurType',   blurChanged);
       this.bind('radius',     'radius',     blurChanged);
       this.bind('blendColor', 'blendColor', colorChanged);
+      this.bind('auto-adapt-light-theme', 'autoAdaptLightTheme', lightThemeSettingsChanged);
+      this.bind('light-opacity',          'lightOpacity',        lightThemeSettingsChanged);
+      this.bind('light-blendColor',       'lightBlendColor',     lightThemeSettingsChanged);
       this.bind('saturation', 'saturation', saturationChanged);
       this.bind('grain',      'grain',      grainChanged);
 
@@ -7701,6 +7938,11 @@ function saturationChanged() {
    }
 }
 
+function lightThemeSettingsChanged() {
+   colorChanged();
+   hoverDimChanged();
+}
+
 function colorChanged() {
    if (blurPanels) {
       blurPanels.updateEffects();
@@ -7900,6 +8142,9 @@ function enable() {
    // Unconditionally monkey patch _sizeChangeWindowDone since it's needed for two effects
    Main.wm._sizeChangeWindowDone = _sizeChangeWindowDoneWindowManager;
 
+   // Track theme luminance so light-themed surfaces automatically get light frost
+   themeLuminanceTracker = new ThemeLuminanceTracker(() => lightThemeSettingsChanged());
+
    // Create a OsdWindow Effects class instance, the constructor will kick things off
    if (settings.enableOSDEffects) {
       blurOSD = new BlurOSD();
@@ -8043,6 +8288,10 @@ function disable() {
    if (screenSizeTracker) {
       screenSizeTracker.destroy();
       screenSizeTracker = null;
+   }
+   if (themeLuminanceTracker) {
+      themeLuminanceTracker.destroy();
+      themeLuminanceTracker = null;
    }
 
    // All components have released their effects into the pools by now

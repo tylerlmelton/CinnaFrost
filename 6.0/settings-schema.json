@@ -38,7 +38,7 @@
       "generic-effect-settings" : {
          "type" : "section",
          "title" : "Generic effect settings",
-         "keys" : ["opacity", "blendColor", "blurType", "show-blur-info", "radius", "saturation", "grain"]
+         "keys" : ["opacity", "blendColor", "auto-adapt-light-theme", "light-opacity", "light-blendColor", "blurType", "show-blur-info", "radius", "saturation", "grain"]
       },
 
       "effect-specific-settings" : {
@@ -201,13 +201,13 @@
    "enable-panels-effects" : {
       "type": "switch",
       "description": "Panels  (Please read tooltip)",
-      "tooltip": "Apply effects to the Panels. This option should work well with most dark desktop themes but light themes could also be made to work with some creative use of the tint color settings and an appropriate background image. It overrides some themes settings to achieve a (semi-)transparent panel so that the blurred background is visible.",
+      "tooltip": "Apply effects to the Panels. Works with both dark and light desktop themes (with Auto-adapt enabled under Generic effect settings). It overrides some theme settings to achieve a (semi-)transparent panel so that the blurred background is visible.",
       "default": true
    },
    "enable-popup-effects" : {
       "type": "switch",
       "description": "Popup Menus  (Please read tooltip)",
-      "tooltip": "Apply effects to panel popup menus. This option is intended for the Cinnamon (6.4) and Mint-Y dark desktop themes but might work well with other themes. Light themes are unlikely to give good results but might be made to work with some creative use of the tint color settings and an appropriate background image. It overrides some theme settings to achieve a (semi-)transparent menu so that the blurred background is visible.",
+      "tooltip": "Apply effects to panel popup menus. Works with both dark and light desktop themes (with Auto-adapt enabled under Generic effect settings) and supports multi-card popup menus. It overrides some theme settings to achieve a (semi-)transparent menu so that the blurred background is visible.",
       "default": true
    },
    "enable-desktop-effects" : {
@@ -488,6 +488,34 @@
         "description" : "Tint color",
         "default": "rgb(0,0,0)",
         "tooltip": "Defines the color that is blended into the background, weighted by the tint strength above. Use black to dim the background or some other color for a color blend effect"
+    },
+
+    "auto-adapt-light-theme" : {
+        "type": "switch",
+        "description": "Auto-adapt tint for light themes",
+        "default": true,
+        "tooltip": "Automatically detect light-themed desktop surfaces (panels, popup menus, notifications, tooltips, OSD, and Alt-Tab) and use the light theme tint color, strength, and subtle accent/hover highlights below. Works with hybrid themes (e.g. dark panel + light menus) as well."
+    },
+
+    "light-opacity" : {
+        "type" : "custom",
+        "file" : "CustomWidgets.py",
+        "widget" : "CompactScale",
+        "description": "Light theme tint strength (%)",
+        "min": 0,
+        "max": 100,
+        "default": 74,
+        "step": 1,
+        "dependency": "auto-adapt-light-theme",
+        "tooltip": "Tint strength applied behind light-themed surfaces so dark text stays legible over bright or dark windows."
+    },
+
+    "light-blendColor": {
+        "type": "colorchooser",
+        "description" : "Light theme tint color",
+        "default": "rgb(246,246,248)",
+        "dependency": "auto-adapt-light-theme",
+        "tooltip": "Tint color blended into the blurred background behind light-themed surfaces."
     },
 
     "blurType": {

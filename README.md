@@ -5,6 +5,7 @@ A Cinnamon 6.x desktop blur and frosted-glass extension forked from [Blur Cinnam
 ## Features
 
 - **Multi-card `PopupMenu` blur**: Reads `menu._cinnaFrostTargets` or `menu._blurCinnamonTargets` to render an independent blur backdrop, viewport, and corner-radius mask per card (built for stacked Fluent-style flyouts like `fluent-calendar-and-notifications@tylerlmelton`).
+- **Auto light/dark theme adaptation**: Detects per-surface luminance (supporting both full light themes and hybrid themes like dark panel + light menus) and automatically switches to a configurable light frost tint, subtle hairline panel border, and light-friendly hover/accent highlights.
 - **Dynamic card tracking**: Tracks per-card `allocation`, `size`, `position`, and `visible` changes so collapsing, expanding, or hiding individual cards updates each blur backdrop on the very next frame—even when the outer `PopupMenu` bounds stay fixed.
 - **Full Cinnamon component coverage**: Supports Panels, Popup Menus, Notifications, Tooltips, OSD, Overview, Expo, Alt-Tab (Classic & 3D), Desktop, Desklets, and Application Windows.
 - **Multiple blur engines**: Simple, Gaussian, Monte Carlo, Dual Kawase, Dynamic Blur (live window cloning behind surfaces), and Liquid Glass refraction, with per-component overrides for tint color, opacity, blur intensity, saturation, and film grain.
