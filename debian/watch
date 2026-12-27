@@ -1,4 +1,4 @@
 version=4
-opts="filenamemangle=s%(?:.*?)?v?(\d[\d.]*)\.tar\.gz%cinnafrost-$1.tar.gz%" \
+opts="filenamemangle=s%(?:.*?)?v?(\d[\d.]*)\.tar\.gz%cinnamon-extension-cinnafrost-$1.tar.gz%" \
   https://github.com/tylerlmelton/CinnaFrost/tags \
   (?:.*?/)?v?(\d[\d.]*)\.tar\.gz

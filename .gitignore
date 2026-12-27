@@ -18,7 +18,7 @@ __pycache__/
 # Build & packaging outputs
 dist/
 debian/.debhelper/
-debian/cinnafrost/
+debian/cinnamon-extension-cinnafrost/
 debian/files
 debian/*.substvars
 debian/debhelper-build-stamp

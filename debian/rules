@@ -4,4 +4,4 @@
 	dh $@
 
 override_dh_auto_install:
-	$(MAKE) install DESTDIR=$(CURDIR)/debian/cinnafrost PREFIX=/usr
+	$(MAKE) install DESTDIR=$(CURDIR)/debian/cinnamon-extension-cinnafrost PREFIX=/usr

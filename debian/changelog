@@ -1,3 +1,10 @@
+cinnamon-extension-cinnafrost (1.2.0-2) unstable; urgency=medium
+
+  * Rename Debian source and binary package from cinnafrost to
+    cinnamon-extension-cinnafrost (with Breaks/Replaces/Provides: cinnafrost).
+
+ -- Tyler Melton <tylerlmelton@gmail.com>  Sun, 27 Dec 2026 12:22:00 -0600
+
 cinnafrost (1.2.0-1) unstable; urgency=medium
 
   * Add Debian/Ubuntu PPA packaging (debian/, Makefile, scripts/build-ppa.sh).

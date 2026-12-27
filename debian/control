@@ -1,4 +1,4 @@
-Source: cinnafrost
+Source: cinnamon-extension-cinnafrost
 Section: x11
 Priority: optional
 Maintainer: Tyler Melton <tylerlmelton@gmail.com>
@@ -11,8 +11,11 @@ Vcs-Browser: https://github.com/tylerlmelton/CinnaFrost
 Vcs-Git: https://github.com/tylerlmelton/CinnaFrost.git
 Rules-Requires-Root: no
 
-Package: cinnafrost
+Package: cinnamon-extension-cinnafrost
 Architecture: all
+Provides: cinnafrost
+Breaks: cinnafrost (<< 1.2.0-2~)
+Replaces: cinnafrost (<< 1.2.0-2~)
 Depends:
  ${misc:Depends},
  cinnamon,

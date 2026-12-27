@@ -3,7 +3,7 @@ set -euo pipefail
 umask 0022
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PKG_NAME="cinnafrost"
+PKG_NAME="cinnamon-extension-cinnafrost"
 OUT_DIR="${ROOT_DIR}/dist/ppa"
 
 # Default target Ubuntu series
