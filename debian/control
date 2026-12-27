@@ -1,0 +1,31 @@
+Source: cinnafrost
+Section: x11
+Priority: optional
+Maintainer: Tyler Melton <tylerlmelton@gmail.com>
+Build-Depends:
+ debhelper-compat (= 13),
+ gettext,
+Standards-Version: 4.6.2
+Homepage: https://github.com/tylerlmelton/CinnaFrost
+Vcs-Browser: https://github.com/tylerlmelton/CinnaFrost
+Vcs-Git: https://github.com/tylerlmelton/CinnaFrost.git
+Rules-Requires-Root: no
+
+Package: cinnafrost
+Architecture: all
+Depends:
+ ${misc:Depends},
+ cinnamon,
+ gir1.2-gdkpixbuf-2.0,
+ gir1.2-gtk-3.0,
+ python3,
+ python3-gi,
+ python3-xapp,
+Description: Frosted-glass blur extension for the Cinnamon desktop
+ CinnaFrost (CinnaFrost@tylerlmelton) is a fork of Blur Cinnamon for
+ Cinnamon 6.x that adds multi-card popup menu blur support and automatic
+ light/dark theme adaptation.
+ .
+ Features include Dual Kawase, Gaussian, Monte Carlo, Simple, Dynamic Blur,
+ and Liquid Glass effects across panels, popup menus, notifications,
+ tooltips, OSDs, overview, expo, Alt-Tab, desktop, desklets, and windows.

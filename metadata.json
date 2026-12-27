@@ -1,7 +1,7 @@
 {
     "uuid": "CinnaFrost@tylerlmelton",
     "name": "CinnaFrost",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "description": "Fork of Blur Cinnamon with multi-card popup menu blur support — blur, tint, and adjust the saturation of several Cinnamon Desktop components",
     "url": "https://github.com/tylerlmelton/CinnaFrost",
     "cinnamon-version": [

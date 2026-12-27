@@ -16,10 +16,28 @@ function setup_params(outer_this, params) {
     }
 }
 
+function resolve_extension_file(rel_path, uuid = UUID) {
+    if (Me && Me.dir) {
+        let p = Me.dir.get_child(rel_path).get_path();
+        if (GLib.file_test(p, GLib.FileTest.EXISTS))
+            return p;
+    }
+    let user_path = GLib.get_user_data_dir() + '/cinnamon/extensions/' + uuid + '/6.0/' + rel_path;
+    if (GLib.file_test(user_path, GLib.FileTest.EXISTS))
+        return user_path;
+    for (let dir of GLib.get_system_data_dirs()) {
+        let sys_path = dir.replace(/\/+$/, '') + '/cinnamon/extensions/' + uuid + '/6.0/' + rel_path;
+        if (GLib.file_test(sys_path, GLib.FileTest.EXISTS))
+            return sys_path;
+    }
+    let usr_path = '/usr/share/cinnamon/extensions/' + uuid + '/6.0/' + rel_path;
+    if (GLib.file_test(usr_path, GLib.FileTest.EXISTS))
+        return usr_path;
+    return user_path;
+}
+
 function get_shader_source(shader_filename) {
-    let file_name = (Me && Me.dir)
-        ? Me.dir.get_child(shader_filename).get_path()
-        : GLib.get_user_data_dir() + '/cinnamon/extensions/' + UUID + "/6.0/" + shader_filename;
+    let file_name = resolve_extension_file(shader_filename, UUID);
     let [ok, content] = GLib.file_get_contents(file_name);
     return (new TextDecoder().decode(content));
 }

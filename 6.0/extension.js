@@ -51,8 +51,11 @@ const Gettext         = imports.gettext;
 
 const UUID = "CinnaFrost@tylerlmelton";
 
-// Translation support: look in the extension's own catalog first, then fall back to Cinnamon's
-Gettext.bindtextdomain(UUID, GLib.get_home_dir() + "/.local/share/locale");
+// Translation support: look in the extension's own catalog first (user or system install), then fall back to Cinnamon's
+const _USER_EXT_DIR = GLib.get_user_data_dir() + "/cinnamon/extensions/" + UUID;
+Gettext.bindtextdomain(UUID, GLib.file_test(_USER_EXT_DIR, GLib.FileTest.EXISTS)
+   ? GLib.get_home_dir() + "/.local/share/locale"
+   : "/usr/share/locale");
 
 function _(text) {
    let locText = Gettext.dgettext(UUID, text);

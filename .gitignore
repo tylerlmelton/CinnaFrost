@@ -14,3 +14,11 @@ Thumbs.db
 *.log
 __pycache__/
 *.pyc
+
+# Build & packaging outputs
+dist/
+debian/.debhelper/
+debian/cinnafrost/
+debian/files
+debian/*.substvars
+debian/debhelper-build-stamp

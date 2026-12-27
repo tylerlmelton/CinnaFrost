@@ -32,9 +32,7 @@ const DEFAULT_PARAMS = {
 // This loads a GLSL file from the extension's resources to a JavaScript string. The
 // code from "common.glsl" is prepended automatically.
 function loadShaderResource(uuid, file_name) {
-    let path = (Me && Me.dir)
-        ? Me.dir.get_child(file_name).get_path()
-        : GLib.get_user_data_dir() + '/cinnamon/extensions/' + uuid + "/6.0/" + file_name;
+    let path = Utils.resolve_extension_file(file_name, uuid);
     let file = Gio.File.new_for_path(path);
     let [data, etag] = file.load_bytes(null);
     let code = new TextDecoder().decode(data.get_data());

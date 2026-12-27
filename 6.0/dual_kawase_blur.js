@@ -195,9 +195,7 @@ function makeEffectClass(kind, shader_file) {
             return SHADER_CACHE[shader_filename];
           }
 
-          let file_name = (Me && Me.dir)
-            ? Me.dir.get_child(shader_filename).get_path()
-            : GLib.get_user_data_dir() + '/cinnamon/extensions/' + UUID + "/6.0/" + shader_filename;
+          let file_name = Utils.resolve_extension_file(shader_filename, UUID);
           try {
             let [ok, content] = GLib.file_get_contents(file_name);
             if (ok) {

@@ -1,0 +1,26 @@
+cinnafrost (1.2.0-1) unstable; urgency=medium
+
+  * Add Debian/Ubuntu PPA packaging (debian/, Makefile, scripts/build-ppa.sh).
+  * Support system-wide /usr/share/cinnamon/extensions and /usr/share/locale
+    paths for shaders, About icon, and translations.
+  * Bump version to 1.2.0.
+
+ -- Tyler Melton <tylerlmelton@gmail.com>  Sun, 27 Dec 2026 08:00:00 -0600
+
+cinnafrost (1.1.0-1) unstable; urgency=medium
+
+  * Add automatic light/dark theme adaptation across panels, popup menus,
+    notifications, tooltips, OSD, and Classic Alt-Tab.
+  * Match panel tooltips to light panels with dark text and subtle border.
+  * Update out-of-the-box defaults for popups, notifications, tooltips,
+    desklets, OSD, and stronger frosted blur.
+
+ -- Tyler Melton <tylerlmelton@gmail.com>  Sat, 26 Dec 2026 17:36:00 -0600
+
+cinnafrost (1.0.0-1) unstable; urgency=medium
+
+  * Initial fork of BlurCinnamon@klangman v2.8.0 as CinnaFrost@tylerlmelton.
+  * Add multi-card popup menu blur support (menu._blurCinnamonTargets /
+    menu._cinnaFrostTargets).
+
+ -- Tyler Melton <tylerlmelton@gmail.com>  Sat, 26 Dec 2026 13:58:00 -0600

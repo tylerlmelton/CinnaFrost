@@ -5,6 +5,7 @@ import math
 import gi
 import re
 
+import os
 import sys
 import operator
 from xapp.SettingsWidgets import SettingsWidget, SettingsLabel
@@ -12,7 +13,9 @@ from gi.repository import Gio, Gtk, Gdk, GdkPixbuf, GLib, Pango
 import gettext
 
 UUID = "CinnaFrost@tylerlmelton"
-gettext.bindtextdomain(UUID, GLib.get_home_dir() + "/.local/share/locale")
+_EXT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_LOCALE_DIR = "/usr/share/locale" if _EXT_ROOT.startswith("/usr/") else GLib.get_home_dir() + "/.local/share/locale"
+gettext.bindtextdomain(UUID, _LOCALE_DIR)
 
 def _(text):
    return gettext.dgettext(UUID, text)
@@ -473,7 +476,11 @@ class About(SettingsWidget):
       self.box = Gtk.Box(spacing=10,orientation=Gtk.Orientation.VERTICAL,margin_start=20, margin_end=20, margin_top=20, margin_left=20, margin_right=20)
       self.label = Gtk.Label("", xalign=0.5, justify=Gtk.Justification.CENTER, expand=True)
       self.label.set_markup(info["description"].replace("ext-version", settings.get_value("ext-version")))
-      pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(extensions_path + UUID + info["icon"], width=192, height=192,  preserve_aspect_ratio=True)
+      icon_rel = info["icon"].lstrip("/")
+      icon_path = os.path.join(_EXT_ROOT, icon_rel)
+      if not os.path.exists(icon_path):
+         icon_path = os.path.join(extensions_path, UUID, icon_rel)
+      pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(icon_path, width=192, height=192, preserve_aspect_ratio=True)
       self.image = Gtk.Image.new_from_pixbuf(pixbuf)
       self.box.add(self.image)
       self.box.add(self.label)
